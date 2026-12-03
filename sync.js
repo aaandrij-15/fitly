@@ -12,6 +12,10 @@ let sb = null;
 const client = () => (sb ||= createClient(SUPABASE_URL, SUPABASE_KEY, { auth: { persistSession: true, autoRefreshToken: true } }));
 
 const LAST_PULL = 'fitly_last_pull';
+// Яку версію кожного запису цей пристрій уже має — щоб не тягнути назад власні зміни
+const VER = 'fitly_ver';
+const getVer = () => { try { return JSON.parse(localStorage.getItem(VER) || '{}'); } catch { return {}; } };
+const setVer = (v) => localStorage.setItem(VER, JSON.stringify(v));
 let busy = false, again = false, timer = null;
 let listeners = [];
 export const onSyncStatus = (fn) => listeners.push(fn);
@@ -45,6 +49,7 @@ export async function signIn(email, password, create = false) {
 export async function signOut() {
   await client().auth.signOut();
   localStorage.removeItem(LAST_PULL);
+  localStorage.removeItem(VER);
   emit({ state: 'out' });
 }
 
@@ -77,9 +82,13 @@ export async function syncNow() {
       if (!batch.length) return;
       const { error } = await client().from('records').upsert(batch, { onConflict: 'user_id,store,key' });
       if (error) throw error;
-      const d = getDirty();
-      for (const r of batch) if (d[`${r.store}|${r.key}`]?.t === r.updated_at) delete d[`${r.store}|${r.key}`];
-      setDirty(d);
+      const d = getDirty(), ver = getVer();
+      for (const r of batch) {
+        const k = `${r.store}|${r.key}`;
+        ver[k] = Math.max(ver[k] || 0, r.updated_at);
+        if (d[k]?.t === r.updated_at) delete d[k];
+      }
+      setDirty(d); setVer(ver);
       batch = []; size = 0;
     };
     for (const k of keys) {
@@ -95,25 +104,40 @@ export async function syncNow() {
     }
     await flush();
 
-    // 2) Забираємо зміни з інших пристроїв
+    // 2) Забираємо зміни з інших пристроїв: спершу лише «що змінилось», потім дані тільки для потрібного
     const since = +(localStorage.getItem(LAST_PULL) || 0);
     let maxSeen = since, from = 0, changed = 0;
-    const pending = getDirty();
+    const pending = getDirty(), ver = getVer(), need = [];
     for (;;) {
-      const { data: rows, error } = await client().from('records').select('store,key,data,deleted,updated_at')
-        .gt('updated_at', since).order('updated_at').range(from, from + 19);
+      const { data: rows, error } = await client().from('records').select('store,key,deleted,updated_at')
+        .gt('updated_at', since).order('updated_at').range(from, from + 499);
       if (error) throw error;
       for (const r of rows) {
         maxSeen = Math.max(maxSeen, r.updated_at);
-        const mine = pending[`${r.store}|${r.key}`];
-        if (mine && mine.t >= r.updated_at) continue; // локальна зміна новіша
-        if (r.deleted) await db.delRaw(r.store, r.key);
-        else await db.putRaw(r.store, r.data, r.key);
-        changed++;
+        const k = `${r.store}|${r.key}`;
+        if ((ver[k] || 0) >= r.updated_at) continue;      // це наша ж зміна або вже маємо
+        if (pending[k] && pending[k].t >= r.updated_at) continue; // локальна зміна новіша
+        need.push(r);
       }
-      if (rows.length < 20) break;
-      from += 20;
+      if (rows.length < 500) break;
+      from += 500;
     }
+    for (let i = 0; i < need.length; i += 10) {
+      const part = need.slice(i, i + 10);
+      const byStore = {};
+      part.forEach((r) => (byStore[r.store] ||= []).push(r.key));
+      for (const [store, keys] of Object.entries(byStore)) {
+        const { data: rows, error } = await client().from('records').select('store,key,data,deleted,updated_at').eq('store', store).in('key', keys);
+        if (error) throw error;
+        for (const r of rows) {
+          if (r.deleted) await db.delRaw(r.store, r.key);
+          else await db.putRaw(r.store, r.data, r.key);
+          ver[`${r.store}|${r.key}`] = r.updated_at;
+          changed++;
+        }
+      }
+    }
+    setVer(ver);
     localStorage.setItem(LAST_PULL, String(maxSeen));
     emit({ state: 'ok', at: new Date(), changed });
   } catch (e) {

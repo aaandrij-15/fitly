@@ -1229,8 +1229,15 @@ async function viewChat() {
   };
 }
 
+// Простий markdown у відповідях Макса: **жирний**, ### заголовки, посилання
+function md(t) {
+  return esc(t)
+    .replace(/\*\*(.+?)\*\*/g, '<b>$1</b>')
+    .replace(/^#{1,4}\s*(.+)$/gm, '<b>$1</b>')
+    .replace(/(https?:\/\/[^\s)<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
+}
 function bubble(x) {
-  return `<div class="msg ${x.role === 'user' ? 'me' : 'st'}">${(x.imgs || []).map((p) => `<img src="${p}" alt="">`).join('')}${esc(x.text)}</div>`;
+  return `<div class="msg ${x.role === 'user' ? 'me' : 'st'}">${(x.imgs || []).map((p) => `<img src="${p}" alt="">`).join('')}${x.role === 'user' ? esc(x.text) : md(x.text)}</div>`;
 }
 
 // Голос. На iPhone вбудоване розпізнавання в програмах з екрана «Додому» працює нестабільно й може зависати,
@@ -1309,15 +1316,16 @@ async function sendChat(text, imgs) {
   try {
     const final = await ai.chatStream({
       profile: state.profile, items: state.items, history,
-      onText: (t) => { out += t; if (live.isConnected) { live.textContent = out; window.scrollTo(0, document.body.scrollHeight); } },
+      onText: (t) => { out += t; if (live.isConnected) { live.innerHTML = md(out); window.scrollTo(0, document.body.scrollHeight); } },
     });
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
     out = final.content.filter((b) => b.type === 'text').map((b) => b.text).join('') || out;
     msgs.push({ role: 'assistant', text: out });
     await kv.set('chat', msgs);
-    if (live.isConnected) { live.textContent = out; live.removeAttribute('id'); }
+    if (live.isConnected) { live.innerHTML = md(out); live.removeAttribute('id'); }
+    else if (state.tab === 'chat') viewChat(); // сторінку перемалювали під час відповіді — показуємо збережене
   } catch (e) {
-    if (live.isConnected) live.outerHTML = errBox(e);
+    if (live.isConnected) live.outerHTML = errBox(e); else toast(e.message || 'Макс не відповів');
     msgs.pop();
     await kv.set('chat', msgs);
   } finally { chatBusy = false; }
@@ -1494,6 +1502,7 @@ cloud.onSyncStatus(async (st) => {
   const el = $('#cSt'); if (el) el.textContent = cloudStatus;
   if (st.state === 'ok' && st.changed) {
     await loadAll();
+    if (chatBusy) return; // не перебиваємо відповідь Макса
     customMax = (await kv.get('maxAvatar')) || null;
     // Відкрите вікно могло показувати старі дані — закриваємо, щоб випадково не перезаписати новіші
     const hadSheet = !!document.querySelector('.sheet-bg');
