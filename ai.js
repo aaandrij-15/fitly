@@ -81,6 +81,8 @@ export function stylistSystem(profile, wardrobeText) {
 - Теплова чутливість: ${p.heat || 'нормальна'}.
 - Улюблені стилі: ${(p.styles || []).join(', ') || 'ще вивчаємо'}.
 - Профіль стилю (з його скрінів і правок): ${p.styleProfile || 'ще не сформований'}.
+- Аналіз фігури: ${p.bodyAnalysis || 'ще не робили'}.
+- Обличчя, колоротип, зачіска: ${p.faceAnalysis || 'ще не робили'}.
 - Зі свайпів: подобалось — ${(p.swipeLikes || []).slice(-15).join('; ') || '—'}; не подобалось — ${(p.swipeDislikes || []).slice(-15).join('; ') || '—'}.
 - Додатково: ${p.notes || '—'}.
 - Завжди при ньому: ${p.always || 'не вказано'} (і речі з типом «Телефон / чохол» у гардеробі). Телефон у руці — частина образу: в образах коротко кажи, чи пасує телефон із чохлом до цього образу (колір, матеріал, стиль, метал аксесуарів) — до яких образів пасує більше, до яких менше; якщо часто не пасує — порадь, який чохол варто мати другим.
@@ -349,6 +351,36 @@ export async function learnFromSwipes({ profile, liked, disliked }) {
     schema: { type: 'object', additionalProperties: false, required: ['summary'], properties: { summary: { type: 'string' } } },
   });
   return r.summary;
+}
+
+// ---------- Аналіз фігури, обличчя й зачіски ----------
+
+const listOf = (d) => ({ type: 'array', items: { type: 'string' }, description: d });
+
+export async function analyzeBody({ profile, frames }) {
+  const content = frames.map(dataUrlToBlock);
+  content.push({ type: 'text', text: `Це кадри з мого відео в білизні для стилістичного аналізу фігури (зріст ${profile.height || '?'} см, вага ${profile.weight || '?'} кг).
+Як професійний стиліст: визнач тип фігури й пропорції (плечі/талія/стегна, довжина ніг і корпусу, постава), сильні сторони, що варто збалансувати.
+Дай конкретні поради: які силуети, посадки, довжини, крої штанів, верху й верхнього одягу пасують найбільше, чого уникати. Окремо — з огляду на зріст: довжина штанів і рукавів. Без оцінок зовнішності, лише стиль.` });
+  return ask({ system: stylistSystem(profile, ''), content, effort: 'medium', schema: { type: 'object', additionalProperties: false,
+    required: ['summary', 'body_type', 'strengths', 'best', 'avoid', 'length_tips'],
+    properties: { summary: { type: 'string', description: '2-4 речення від Макса' }, body_type: { type: 'string' },
+      strengths: listOf('Що підкреслювати'), best: listOf('Що пасує найбільше: силуети, крої, посадки'), avoid: listOf('Чого уникати і чому'),
+      length_tips: { type: 'string', description: 'Довжина штанів, рукавів, верху під його зріст' } } } });
+}
+
+export async function analyzeFace({ profile, frames }) {
+  const content = frames.map(dataUrlToBlock);
+  content.push({ type: 'text', text: `Це кадри з мого відео: обличчя з різних боків і зачіска. Як професійний стиліст і барбер:
+визнач форму обличчя, колоротип (сезон) — які кольори одягу біля обличчя найкращі і яких уникати;
+запропонуй 3-4 зачіски, що пасують найбільше (назва, чому, як пояснити барберу), чи йде борода/щетина і яка, які оправи окулярів пасують. Без оцінок зовнішності — лише поради.` });
+  return ask({ system: stylistSystem(profile, ''), content, effort: 'medium', schema: { type: 'object', additionalProperties: false,
+    required: ['summary', 'face_shape', 'color_type', 'best_colors', 'avoid_colors', 'hairstyles', 'beard', 'glasses'],
+    properties: { summary: { type: 'string' }, face_shape: { type: 'string' }, color_type: { type: 'string' },
+      best_colors: listOf('Кольори біля обличчя'), avoid_colors: listOf('Кольори, яких уникати біля обличчя'),
+      hairstyles: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'why', 'barber'],
+        properties: { name: { type: 'string' }, why: { type: 'string' }, barber: { type: 'string', description: 'Що сказати барберу' } } } },
+      beard: { type: 'string' }, glasses: { type: 'string' } } } });
 }
 
 // ---------- Образи на день ----------

@@ -1236,6 +1236,71 @@ async function swipeSheet() {
   show();
 }
 
+// ---------- Ранкові сповіщення ----------
+const VAPID_PUBLIC = 'BONEv7n3Yju6pxAWbVPoM0sbj5J4V41o3TwXOMGhAOqlyua3reTr5bxcrYEqVDZEzoWJVRpRfLtsiwYE45eUpHA';
+async function enablePush(out) {
+  try {
+    if (!('serviceWorker' in navigator) || !('PushManager' in window)) throw new Error('Спершу додай FITLY на екран «Додому» (Safari → Поділитися → На початковий екран) і відкрий звідти.');
+    const perm = await Notification.requestPermission();
+    if (perm !== 'granted') throw new Error('Сповіщення не дозволені. Увімкни їх: Налаштування iPhone → Сповіщення → FITLY.');
+    const reg = await navigator.serviceWorker.ready;
+    const key = Uint8Array.from(atob(VAPID_PUBLIC.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+    const sub = (await reg.pushManager.getSubscription()) || await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: key });
+    const json = JSON.stringify(sub);
+    await kv.set('pushSub', json);
+    out.innerHTML = `<div class="sub" style="margin-top:8px;color:var(--ink)">Майже готово. Натисни «Скопіювати» і надішли цей код Claude в чат — він підключить ранкові сповіщення.</div>
+      <textarea readonly style="margin-top:6px;font-size:11px;min-height:80px">${esc(json)}</textarea>
+      <button class="btn sm full" style="margin-top:6px" id="pushCopy">Скопіювати</button>`;
+    $('#pushCopy', out).onclick = async () => { await navigator.clipboard.writeText(json); toast('Скопійовано'); };
+  } catch (e) { out.innerHTML = errBox(e); }
+}
+
+// ---------- Аналіз фігури / обличчя ----------
+async function analysisFlow(kind) {
+  const body = kind === 'body';
+  const s = sheet(`<div class="h" style="margin-top:0">${body ? 'Аналіз фігури' : 'Обличчя й зачіска'}</div>
+    <div class="card sub" style="color:var(--ink);line-height:1.5">${body
+      ? 'Як зняти: у білизні, на повний зріст, телефон на рівні пояса за 2–3 м. Повільно повернись: спереду, боком, спиною, іншим боком. Рівне світло, однотонний фон. 10–20 секунд.'
+      : 'Як зняти: без шапки, волосся як зазвичай, денне світло з вікна. Камера на рівні очей: обличчя спереду, повільно поверни голову вліво й управо, нахили трохи вниз — щоб було видно зачіску ззаду й збоку. 10–15 секунд.'}</div>
+    <button class="btn pri full" style="margin-top:10px" id="anPick">${I.cam} Вибрати відео або фото</button><div id="anRes"></div>`);
+  $('#anPick', s.el).onclick = async () => {
+    const files = await pickFiles({ multiple: true, accept: 'image/*,video/*' });
+    if (!files.length) return;
+    const res = $('#anRes', s.el);
+    res.innerHTML = loading('Беру кадри з відео…');
+    try {
+      let frames = [];
+      for (const f of files.slice(0, 6)) {
+        if (f.type.startsWith('video/')) frames.push(...(await videoFrames(f, body ? 6 : 6, 1280)));
+        else frames.push(await fileToJpeg(f, 1280, 0.85));
+      }
+      frames = frames.slice(0, 8);
+      res.innerHTML = loading('Макс аналізує…') + '<div class="sub" style="text-align:center">До хвилини</div>';
+      const p = state.profile;
+      const L = (t, a) => (a?.length ? `<div style="margin-top:10px"><b>${t}</b>${a.map((x) => `<div class="sub" style="color:var(--ink);margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : '');
+      if (body) {
+        const r = await ai.analyzeBody({ profile: p, frames });
+        p.bodyAnalysis = `${r.body_type}. ${r.summary} Пасує: ${r.best.join('; ')}. Уникати: ${r.avoid.join('; ')}. Довжини: ${r.length_tips}`;
+        res.innerHTML = `<div class="card"><b>${esc(r.body_type)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.summary)}</div>
+          ${L('Що підкреслювати', r.strengths)}${L('Що пасує найбільше', r.best)}${L('Чого уникати', r.avoid)}
+          <div style="margin-top:10px"><b>Довжина під твій зріст</b><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.length_tips)}</div></div></div>`;
+      } else {
+        const r = await ai.analyzeFace({ profile: p, frames });
+        p.faceAnalysis = `Форма обличчя: ${r.face_shape}. Колоротип: ${r.color_type}. Кольори біля обличчя: ${r.best_colors.join(', ')}; уникати: ${r.avoid_colors.join(', ')}. Зачіски: ${r.hairstyles.map((h) => h.name).join(', ')}. Борода: ${r.beard}. Окуляри: ${r.glasses}.`;
+        res.innerHTML = `<div class="card"><b>${esc(r.face_shape)} · ${esc(r.color_type)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.summary)}</div>
+          ${L('Кольори біля обличчя', r.best_colors)}${L('Краще уникати', r.avoid_colors)}</div>
+          ${r.hairstyles.map((h) => `<div class="card"><b>${esc(h.name)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(h.why)}</div>
+            <div class="sub" style="margin-top:6px"><b>Сказати барберу:</b> ${esc(h.barber)}</div></div>`).join('')}
+          <div class="card"><b>Борода</b><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.beard)}</div>
+            <div style="margin-top:10px"><b>Окуляри</b></div><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.glasses)}</div></div>`;
+      }
+      await saveProfile();
+      frames = null;
+      res.insertAdjacentHTML('beforeend', '<div class="sub" style="text-align:center;margin-top:8px">Збережено в профілі — Макс враховуватиме це в усіх порадах. Відео й кадри не збережені.</div>');
+    } catch (e) { res.innerHTML = errBox(e); }
+  };
+}
+
 // ---------- ПРОФІЛЬ ----------
 function openProfile() {
   const p = state.profile;
@@ -1274,6 +1339,14 @@ function openProfile() {
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
       <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
       <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button></div>
+    <div class="card"><b>Аналіз фігури й обличчя</b>
+      <div class="sub" style="margin-top:4px">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
+      <div class="btns"><button class="btn sm" id="anBody">Фігура</button><button class="btn sm" id="anFace">Обличчя й зачіска</button></div>
+      ${p.bodyAnalysis ? `<div class="sub" style="margin-top:8px;color:var(--ink)"><b>Фігура:</b> ${esc(p.bodyAnalysis.slice(0, 160))}…</div>` : ''}
+      ${p.faceAnalysis ? `<div class="sub" style="margin-top:6px;color:var(--ink)"><b>Обличчя:</b> ${esc(p.faceAnalysis.slice(0, 160))}…</div>` : ''}</div>
+    <div class="card"><b>Ранкове сповіщення о 7:00</b>
+      <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати образи». Працює, коли FITLY додана на екран «Додому».</div>
+      <button class="btn full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div></div>
     <label class="f">Тема</label><div class="seg" id="theme">${[['auto', 'Як у телефоні'], ['light', 'Світла'], ['dark', 'Темна']].map(([k, n]) => `<button data-t="${k}" class="${p.theme === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="btns"><button class="btn" id="exp">Резервна копія</button><button class="btn" id="imp">Відновити</button></div>
     <button class="btn pri full" style="margin-top:14px" id="psave">Зберегти</button>`);
@@ -1295,6 +1368,9 @@ function openProfile() {
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
   };
   $('#exp', el).onclick = exportBackup;
+  $('#pushBtn', el).onclick = () => enablePush($('#pushOut', el));
+  $('#anBody', el).onclick = () => analysisFlow('body');
+  $('#anFace', el).onclick = () => analysisFlow('face');
   $('#swipeBtn', el).onclick = () => { s.close(); swipeSheet(); };
   $('#maxBtn', el).onclick = async () => {
     const [f] = await pickFiles();
@@ -1379,6 +1455,7 @@ async function saveShopPhotos() {
   customMax = (await kv.get('maxAvatar')) || null;
   render();
   saveShopPhotos();
+  if (new URLSearchParams(location.search).get('morning') === '1' && ai.getKey()) setTimeout(() => $('#gen')?.click(), 1500);
   if (!state.profile.name) openProfile();
   else if (!ai.getKey()) setTimeout(() => toast('Додай ключ Claude API у профілі — кружечок угорі'), 800);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});

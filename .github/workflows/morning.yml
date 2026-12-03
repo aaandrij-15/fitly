@@ -1,0 +1,25 @@
+name: Ранкове сповіщення FITLY
+on:
+  schedule:
+    # 7:00 за Києвом: узимку це 05:00 UTC, улітку — 04:00 UTC; скрипт сам перевіряє київську годину
+    - cron: "0 4 * * *"
+    - cron: "0 5 * * *"
+  workflow_dispatch:
+    inputs:
+      force:
+        description: "Надіслати зараз (перевірка)"
+        default: "1"
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install pywebpush==2.0.3
+      - run: python push/morning.py
+        env:
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}
+          FORCE: ${{ github.event.inputs.force }}
