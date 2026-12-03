@@ -344,7 +344,15 @@ function viewWardrobe() {
       <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>` : ''}`;
   $('#add').onclick = () => addItemFlow();
   $('#add2') && ($('#add2').onclick = () => addItemFlow());
-  $('#cats').onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { state.filter = b.dataset.c; viewWardrobe(); } };
+  // Рядок розділів не стрибає на початок: зберігаємо прокрутку й показуємо вибраний розділ
+  const catRow = $('#cats');
+  catRow.scrollLeft = state.catsScroll || 0;
+  const on = catRow.querySelector('.on');
+  if (on && (on.offsetLeft < catRow.scrollLeft || on.offsetLeft + on.offsetWidth > catRow.scrollLeft + catRow.clientWidth)) {
+    catRow.scrollLeft = on.offsetLeft - (catRow.clientWidth - on.offsetWidth) / 2;
+  }
+  catRow.onscroll = () => { state.catsScroll = catRow.scrollLeft; };
+  catRow.onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { state.catsScroll = catRow.scrollLeft; state.filter = b.dataset.c; viewWardrobe(); } };
   m.querySelectorAll('.g').forEach((b) => (b.onclick = () => itemSheet(itemById(b.dataset.id))));
   $('#audit') && ($('#audit').onclick = () => {
     const stale = state.items.filter((i) => !i.lastWorn || (Date.now() - new Date(i.lastWorn)) / 864e5 > 60).map((i) => i.name);
