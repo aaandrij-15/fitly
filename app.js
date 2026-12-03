@@ -1233,18 +1233,44 @@ function bubble(x) {
   return `<div class="msg ${x.role === 'user' ? 'me' : 'st'}">${(x.imgs || []).map((p) => `<img src="${p}" alt="">`).join('')}${esc(x.text)}</div>`;
 }
 
+// Голос. На iPhone вбудоване розпізнавання в програмах з екрана «Додому» працює нестабільно й може зависати,
+// тому там використовуємо диктування клавіатури iPhone (воно працює завжди і добре знає українську).
+let rec = null;
 function voice() {
+  const txt = $('#txt');
+  const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return toast('Голос не підтримується в цьому браузері');
-  const r = new SR();
-  r.lang = 'uk-UA';
-  r.interimResults = true;
+  if (isIOS || !SR) {
+    txt.focus();
+    toast('Натисни 🎤 на клавіатурі внизу й говори');
+    return;
+  }
   const mic = $('#mic');
-  mic.classList.add('rec');
-  r.onresult = (e) => { $('#txt').value = [...e.results].map((x) => x[0].transcript).join(''); };
-  r.onend = () => { mic.classList.remove('rec'); if ($('#txt').value.trim()) $('#snd').click(); };
-  r.onerror = () => mic.classList.remove('rec');
-  r.start();
+  if (rec) { rec.stop(); return; } // повторне натискання — зупинити
+  try {
+    rec = new SR();
+    rec.lang = 'uk-UA';
+    rec.interimResults = true;
+    rec.continuous = false;
+    mic.classList.add('rec');
+    const stopTimer = setTimeout(() => rec && rec.stop(), 20000);
+    rec.onresult = (e) => { txt.value = [...e.results].map((x) => x[0].transcript).join(''); };
+    rec.onerror = (e) => {
+      if (e.error === 'not-allowed') toast('Дозволь мікрофон для цього сайту');
+      else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Голос не спрацював — спробуй ще раз або напиши');
+    };
+    rec.onend = () => {
+      clearTimeout(stopTimer);
+      mic.classList.remove('rec');
+      rec = null;
+      if (txt.value.trim()) $('#snd').click();
+    };
+    rec.start();
+  } catch {
+    rec = null;
+    mic.classList.remove('rec');
+    toast('Голос не підтримується тут — напиши повідомлення');
+  }
 }
 
 async function openChatWith(text) {
