@@ -853,6 +853,10 @@ async function viewShop() {
       <div class="btns"><button class="btn" id="clr">Очистити</button><button class="btn pri" id="eval" ${shopPhotos.length ? '' : 'disabled'}>Оцінити</button></div>
     </div>
     <div id="res"></div>
+    <div id="budget"></div>
+    <div class="card"><b>Підібрати</b><div class="sub" style="margin-top:4px">Макс підбере під твій стиль і гардероб, з цінами й посиланнями</div>
+      <div class="btns"><button class="btn sm" data-pick-kind="perfume">Парфуми</button><button class="btn sm" data-pick-kind="watch">Годинник</button><button class="btn sm" data-pick-kind="belt">Ремінь</button></div></div>
+    <div id="wish"></div>
     <div class="card"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «чорна куртка до 3000 грн мого розміру»</div>
       <div class="row" style="margin-top:8px"><input id="q" placeholder="Що шукаємо?"><button class="btn pri sm" id="find">Знайти</button></div></div>
     ${hist.length ? `<div class="h2">Нещодавно оцінював</div>${hist.slice(0, 10).map((h, k) => `<button class="card" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-top:8px" data-h="${k}">
@@ -860,6 +864,9 @@ async function viewShop() {
   $('#pick').onclick = shopPick;
   $('#clr').onclick = () => { shopPhotos = []; viewShop(); };
   $('#eval').onclick = () => shopEvaluate($('#price').value, $('#note').value);
+  renderBudget();
+  renderWish();
+  m.querySelectorAll('[data-pick-kind]').forEach((b) => (b.onclick = () => pickerSheet(b.dataset.pickKind)));
   $('#find').onclick = () => { const q = $('#q').value.trim(); if (q) openChatWith(`Знайди мені в інтернеті: ${q}. Дай 3-5 варіантів із цінами й посиланнями, який розмір брати і як вписати в мій гардероб.`); };
   m.querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => { const h = hist[+b.dataset.h]; showShopResult(h.r, h.photo || h.thumb, h.price); $('#res').scrollIntoView({ behavior: 'smooth' }); }));
 }
@@ -922,6 +929,126 @@ function shopResult(r) {
     ${(r.outfits || []).map((o) => `<div class="card"><b>${esc(o.title)}</b>
       <div class="outfit">${(o.item_ids || []).map(itemById).filter(Boolean).map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:8px">${esc(o.why)}</div></div>`).join('')}`;
+}
+
+// ---------- Бюджет ----------
+const num = (v) => parseFloat(String(v || '').replace(/\s/g, '').replace(/[^\d.,]/g, '').replace(',', '.')) || 0;
+const money = (n) => Math.round(n).toLocaleString('uk-UA') + ' грн';
+
+async function renderBudget() {
+  const box = $('#budget');
+  if (!box) return;
+  const limit = (await kv.get('budget')) || 0;
+  const ym = today().slice(0, 7);
+  const spent = state.items.filter((i) => i.added && new Date(i.added).toISOString().slice(0, 7) === ym).reduce((a, i) => a + num(i.price), 0);
+  const pct = limit ? Math.min(100, Math.round((spent / limit) * 100)) : 0;
+  box.innerHTML = `<div class="card"><div class="between"><b>Бюджет на ${new Date().toLocaleDateString('uk-UA', { month: 'long' })}</b><button class="btn sm" id="bSet">${limit ? 'Змінити' : 'Встановити'}</button></div>
+    ${limit ? `<div class="sub" style="margin-top:6px;color:var(--ink)">Витрачено ${money(spent)} з ${money(limit)} · лишилось <b>${money(Math.max(0, limit - spent))}</b></div>
+      <div style="height:8px;background:var(--chip);border-radius:4px;margin-top:8px;overflow:hidden"><div style="height:100%;width:${pct}%;background:${pct >= 100 ? 'var(--bad)' : pct >= 80 ? 'var(--warn)' : 'var(--good)'}"></div></div>
+      <div class="sub" style="margin-top:6px;font-size:12px">Рахуються речі, додані в гардероб цього місяця з ціною</div>`
+      : '<div class="sub" style="margin-top:4px">Постав ліміт на місяць — Макс враховуватиме його в порадах</div>'}</div>`;
+  $('#bSet').onclick = async () => {
+    const v = prompt('Ліміт на одяг на місяць, грн:', limit || '');
+    if (v === null) return;
+    await kv.set('budget', num(v));
+    renderBudget();
+  };
+}
+
+// ---------- Список бажаного ----------
+async function renderWish(autoCheck = true) {
+  const box = $('#wish');
+  if (!box) return;
+  const list = (await kv.get('wishlist')) || [];
+  box.innerHTML = `<div class="card"><div class="between"><b>Бажане</b><button class="btn sm" id="wAdd">+ Додати</button></div>
+    ${!list.length ? '<div class="sub" style="margin-top:4px">Додай посилання на річ, яку хочеш, — Макс стежитиме за ціною й наявністю і скаже, коли подешевшає.</div>'
+      : `${list.map((w, i) => {
+        const last = w.history?.[w.history.length - 1]?.price;
+        const first = w.history?.[0]?.price;
+        const drop = last && first && last < first ? Math.round((1 - last / first) * 100) : 0;
+        return `<div class="row" style="padding:10px 0;border-bottom:1px solid var(--line);gap:10px;align-items:flex-start">
+          <img src="${w.img || NOPHOTO}" alt="" style="width:56px;height:56px;object-fit:contain;background:#fff;border-radius:10px;flex:none">
+          <div style="flex:1;min-width:0"><a href="${esc(w.url)}" target="_blank" rel="noopener" style="font-size:14px;text-decoration:none">${esc(w.name || w.url)}</a>
+            <div class="sub" style="font-size:12.5px">${last ? `<b style="color:var(--ink)">${esc(last)} ${esc(w.currency || '')}</b>` : 'ціна невідома'}${drop ? ` <span class="ok">−${drop}%</span>` : ''}${w.inStock === false ? ' · <span class="bd">немає в наявності</span>' : ''}${w.sizes ? ' · ' + esc(w.sizes) : ''}</div>
+            ${w.fitNote ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(w.fitNote)}</div>` : ''}</div>
+          <button class="btn sm" data-wdel="${i}" aria-label="Видалити">✕</button></div>`;
+      }).join('')}
+      <button class="btn sm full" style="margin-top:10px" id="wCheck">Перевірити ціни зараз</button>`}</div>`;
+  $('#wAdd').onclick = async () => {
+    const url = prompt('Встав посилання на товар:');
+    if (!url || !/^https?:\/\//.test(url.trim())) return;
+    toast('Макс відкриває сторінку…');
+    try {
+      const r = await ai.wishInfo(url.trim(), state.profile);
+      let img = r.image_url || '';
+      if (img) img = await downloadImage(img).catch(() => img);
+      list.unshift({ id: uid(), url: url.trim(), name: r.name, img, currency: r.currency, inStock: r.in_stock, sizes: r.sizes, fitNote: r.fit_note,
+        history: r.price ? [{ date: today(), price: r.price }] : [], lastCheck: today() });
+      await kv.set('wishlist', list);
+      renderWish(false);
+    } catch (e) { toast(e.message); }
+  };
+  box.querySelectorAll('[data-wdel]').forEach((b) => (b.onclick = async () => { list.splice(+b.dataset.wdel, 1); await kv.set('wishlist', list); renderWish(false); }));
+  const check = async (onlyStale) => {
+    let drops = 0;
+    for (const w of list) {
+      if (onlyStale && w.lastCheck === today()) continue;
+      try {
+        const r = await ai.wishInfo(w.url, state.profile);
+        const prev = w.history?.[w.history.length - 1]?.price;
+        if (r.price) { w.history = [...(w.history || []), { date: today(), price: r.price }].slice(-30); if (prev && r.price < prev) drops++; }
+        Object.assign(w, { inStock: r.in_stock, sizes: r.sizes || w.sizes, fitNote: r.fit_note || w.fitNote, lastCheck: today() });
+      } catch (e) { console.warn(e); }
+    }
+    await kv.set('wishlist', list);
+    if (drops) toast(`Подешевшало: ${drops} ${drops === 1 ? 'річ' : 'речі'} з бажаного!`);
+    if ($('#wish')) renderWish(false);
+  };
+  $('#wCheck') && ($('#wCheck').onclick = () => { toast('Перевіряю ціни…'); check(false); });
+  // Раз на день — автоматично, коли відкриваєш «Шопінг»
+  if (autoCheck && list.some((w) => w.lastCheck !== today())) check(true);
+}
+
+// ---------- Підбір парфумів, годинника, ременя ----------
+function pickerSheet(kind) {
+  const Q = {
+    perfume: { title: 'Підібрати парфуми', fields: [
+      ['Які аромати тобі подобаються?', 'свіжі, деревні, солодкі, пряні… або назви, які подобались'],
+      ['Що точно не подобається?', 'занадто солодкі, пудрові…'],
+      ['Бюджет за флакон', 'до 3000 грн'],
+      ['Скільки флаконів готовий мати', '1–2 універсальні'],
+    ] },
+    watch: { title: 'Підібрати годинник', fields: [
+      ['Для чого переважно', 'щодня, універ, вечір…'],
+      ['Обхват зап\'ястя, см (якщо знаєш)', '18'],
+      ['Бюджет', 'до 5000 грн'],
+      ['Що подобається', 'мінімалізм, хронограф, металевий браслет…'],
+    ] },
+    belt: { title: 'Підібрати ремінь', fields: [
+      ['До чого носитимеш', 'джинси, класичні штани…'],
+      ['Обхват талії / розмір штанів', '84 см або W32'],
+      ['Бюджет', 'до 1500 грн'],
+      ['Що подобається', 'чорна шкіра, мінімалістична пряжка…'],
+    ] },
+  }[kind];
+  const s = sheet(`<div class="h" style="margin-top:0">${Q.title}</div>
+    <div class="sub">Макс врахує твій стиль, гардероб і те, що вже маєш</div>
+    ${Q.fields.map(([l, ph], i) => `<label class="f">${esc(l)}</label><input id="pq${i}" placeholder="${esc(ph)}">`).join('')}
+    <button class="btn pri full" style="margin-top:14px" id="pqGo">Підібрати</button><div id="pqRes"></div>`);
+  $('#pqGo', s.el).onclick = async () => {
+    const answers = Q.fields.map(([l], i) => `${l}: ${$('#pq' + i, s.el).value.trim() || 'на твій розсуд'}`).join('\n');
+    const res = $('#pqRes', s.el);
+    res.innerHTML = `<div class="card">${loading('Макс підбирає й шукає ціни…')}<div class="sub" style="text-align:center">До хвилини</div></div>`;
+    try {
+      const r = await ai.pickAccessory({ kind, answers, profile: state.profile, items: state.items });
+      res.innerHTML = `${r.advice ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.advice)}</div></div>` : ''}
+        ${(r.options || []).map((o) => `<div class="card"><div class="between"><b>${esc(o.name)}</b><span class="sub">${esc(o.price || '')}</span></div>
+          ${o.for ? `<div class="sub" style="margin-top:2px;color:var(--ink)">${esc(o.for)}</div>` : ''}
+          <div class="sub" style="margin-top:6px">${esc(o.why)}</div>
+          ${o.details ? `<div class="sub" style="margin-top:4px">${esc(o.details)}</div>` : ''}
+          ${o.url ? `<a class="sub" href="${esc(o.url)}" target="_blank" rel="noopener" style="display:block;margin-top:6px">Де купити →</a>` : ''}</div>`).join('')}`;
+    } catch (e) { res.innerHTML = `<div class="card">${errBox(e)}</div>`; }
+  };
 }
 
 // ---------- СТИЛІСТ (чат) ----------
