@@ -473,12 +473,16 @@ export async function analyzeStyle({ profile, photos }) {
 
 // ---------- Чат ----------
 
-export function chatStream({ profile, items, history, onText }) {
+export function chatStream({ profile, items, history, onText, context = '' }) {
   const c = client();
   const stream = c.beta.messages.stream({
     model: MODEL,
     max_tokens: 16000,
-    system: stylistSystem(profile, wardrobeText(items)),
+    system: [
+      { type: 'text', text: stylistSystem(profile, wardrobeText(items)) },
+      { type: 'text', text: `ЗАРАЗ (дані з програми; спирайся на них, коли питає про сьогодні/завтра, погоду, «у чому я йду»):
+${context || '—'}` },
+    ],
     messages: history,
     output_config: { effort: 'low' },
     tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 4 }],

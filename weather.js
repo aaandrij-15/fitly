@@ -40,6 +40,12 @@ export async function getWeather(place) {
       wind: Math.round(j.current.wind_speed_10m),
       text: CODES[j.current.weather_code] || '',
     },
+    tomorrow: {
+      max: Math.round(j.daily.temperature_2m_max[1]),
+      min: Math.round(j.daily.temperature_2m_min[1]),
+      rain: j.daily.precipitation_probability_max[1],
+      text: CODES[j.daily.weather_code[1]] || '',
+    },
     today: {
       max: Math.round(j.daily.temperature_2m_max[0]),
       min: Math.round(j.daily.temperature_2m_min[0]),
@@ -69,4 +75,14 @@ export async function tripForecast(place, from, to) {
   const j = await r.json();
   if (!j.daily) return null;
   return j.daily.time.map((d, i) => `${d}: ${Math.round(j.daily.temperature_2m_min[i])}…${Math.round(j.daily.temperature_2m_max[i])}°, ${CODES[j.daily.weather_code[i]] || ''}, опади ${j.daily.precipitation_probability_max[i]}%`).join('; ');
+}
+
+// Погода на завтра — для образу на завтра і для Макса в чаті
+export function weatherTomorrow(w, place) {
+  const day = w.hours.find((h) => h.day !== w.hours[0].day)?.day;
+  const hrs = w.hours.filter((h) => h.day === day);
+  const pick = (hh) => hrs.find((h) => h.time === hh);
+  const parts = ['08:00', '13:00', '18:00', '22:00'].map(pick).filter(Boolean)
+    .map((h) => `${h.time}: ${h.temp}° (відчувається ${h.feels}°), ${h.text}, дощ ${h.rain}%`);
+  return `${place.name}, завтра: від ${w.tomorrow.min}° до ${w.tomorrow.max}°, ${w.tomorrow.text}, ймовірність опадів ${w.tomorrow.rain}%. ${parts.join('; ')}.`;
 }

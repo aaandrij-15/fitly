@@ -1,5 +1,5 @@
 import { db, kv } from './db.js';
-import { getWeather, geocode, weatherSummary, tripForecast } from './weather.js';
+import { getWeather, geocode, weatherSummary, weatherTomorrow, tripForecast } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
 import { tryOn, tryOnLower, getHfToken, setHfToken } from './tryon.js';
 import * as cloud from './sync.js';
@@ -9,6 +9,7 @@ import * as ai from './ai.js';
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const today = () => new Date().toLocaleDateString('sv-SE');
+const dayDate = (off = 0) => new Date(Date.now() + off * 864e5).toLocaleDateString('sv-SE');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const main = () => $('main');
 // Обличчя Макса: стандартне або своє з профілю
@@ -90,7 +91,7 @@ const DEFAULT_PROFILE = {
 };
 const DAY_TYPES = ['Університет / робота', 'Побачення / вечірка', 'Зал / прогулянка', 'Свято / ділова зустріч'];
 
-const state = { tab: 'today', profile: null, items: [], filter: 'Усе', dayType: DAY_TYPES[0], outfitIdx: 0, weather: null, place: null };
+const state = { dayOff: 0, tab: 'today', profile: null, items: [], filter: 'Усе', dayType: DAY_TYPES[0], outfitIdx: 0, weather: null, place: null };
 
 async function loadAll() {
   state.profile = { ...DEFAULT_PROFILE, ...((await kv.get('profile')) || {}) };
@@ -121,8 +122,8 @@ function render() {
     state.tab = b.dataset.tab;
     render();
   };
+  if (state.tab !== 'chat') window.scrollTo(0, 0);
   ({ today: viewToday, wardrobe: viewWardrobe, shop: viewShop, chat: viewChat }[state.tab])();
-  window.scrollTo(0, 0);
 }
 
 const header = (title, sub) => `<div class="top"><span class="logo">FITLY</span><button class="ava" data-act="profile">${esc((state.profile.name || 'Я')[0])}</button></div>
@@ -136,8 +137,10 @@ document.addEventListener('click', (e) => {
 async function viewToday() {
   const m = main();
   const p = state.profile;
-  const date = new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
+  const off = state.dayOff;
+  const date = new Date(Date.now() + off * 864e5).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
   m.innerHTML = `${header(`Привіт, ${p.name || ''}`, esc(date))}
+    <div class="seg" id="dayOff" style="margin-top:10px"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
     <div class="card" id="wx">${loading('Дивлюсь погоду…')}</div>
     <div class="chips" id="days">${DAY_TYPES.map((d) => `<button class="chip ${d === state.dayType ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}</button>`).join('')}</div>
     <div class="row sub">Пішки на вулиці: <input id="walk" type="number" min="0" max="120" value="${p.walkMin}" style="width:70px;padding:6px 8px"> хв</div>
@@ -152,6 +155,12 @@ async function viewToday() {
   });
   $('#goTrip').onclick = tripsSheet;
 
+  $('#dayOff').onclick = (e) => {
+    const b = e.target.closest('[data-off]');
+    if (!b) return;
+    state.dayOff = +b.dataset.off; state.outfitIdx = 0;
+    viewToday();
+  };
   $('#days').onclick = (e) => {
     const b = e.target.closest('[data-d]');
     if (!b) return;
@@ -166,9 +175,13 @@ async function viewToday() {
       state.weather = await getWeather(state.place);
     }
     const w = state.weather;
-    $('#wx').innerHTML = `<div class="between"><div><div class="big">${w.now.temp}°</div>
+    $('#wx').innerHTML = off === 0
+      ? `<div class="between"><div><div class="big">${w.now.temp}°</div>
       <div class="sub">${esc(state.place.name)} · відчувається ${w.now.feels}° · ${esc(w.now.text)}</div></div>
-      <div class="sub" style="text-align:right">${w.today.min}°…${w.today.max}°<br>вітер ${w.now.wind} м/с<br>опади ${w.today.rain}%</div></div>`;
+      <div class="sub" style="text-align:right">${w.today.min}°…${w.today.max}°<br>вітер ${w.now.wind} м/с<br>опади ${w.today.rain}%</div></div>`
+      : `<div class="between"><div><div class="big">${w.tomorrow.min}°…${w.tomorrow.max}°</div>
+      <div class="sub">${esc(state.place.name)} · завтра · ${esc(w.tomorrow.text)}</div></div>
+      <div class="sub" style="text-align:right">опади ${w.tomorrow.rain}%</div></div>`;
   } catch (e) {
     $('#wx').innerHTML = `<div class="sub">Погода недоступна: ${esc(e.message)}</div>`;
   }
@@ -194,7 +207,9 @@ async function renderOutfits(force = false) {
     $('#goadd').onclick = () => addItemFlow();
     return;
   }
-  const key = `outfits_${today()}_${state.dayType}`;
+  const off = state.dayOff;
+  const forDate = dayDate(off);
+  const key = `outfits_${forDate}_${state.dayType}`;
   let data = force ? null : await kv.get(key);
   if (!data) {
     box.innerHTML = `<div class="card"><button class="btn pri full" id="gen">Підібрати 3 образи</button>
@@ -208,8 +223,8 @@ async function renderOutfits(force = false) {
         data = await ai.dailyOutfits({
           challenge: chal && chal.until >= today() ? chal.text : '',
           profile: state.profile, items: state.items,
-          weather: state.weather ? weatherSummary(state.weather, state.place) : 'невідома',
-          dayType: state.dayType, walkMin: state.profile.walkMin, recent,
+          weather: state.weather ? (off ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
+          dayType: (off ? 'ЗАВТРА — ' : '') + state.dayType, walkMin: state.profile.walkMin, recent,
         });
         await kv.set(key, data);
         state.outfitIdx = 0;
@@ -225,7 +240,13 @@ async function renderOutfits(force = false) {
   const i = Math.min(state.outfitIdx, outs.length - 1);
   const o = outs[i];
   const imgs = (o?.item_ids || []).map(itemById).filter(Boolean);
-  const worn = await db.get('diary', today());
+  let worn = await db.get('diary', forDate);
+  // Образ, обраний учора «на завтра», настав сьогодні — рахуємо носіння
+  if (worn?.planned && off === 0) {
+    for (const id of worn.ids) { const it = itemById(id); if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() }); }
+    worn = { ...worn, planned: false };
+    await db.put('diary', worn);
+  }
   const sameAsWorn = worn && worn.ids.join() === imgs.map((x) => x.id).join();
   box.innerHTML = `<div class="card" id="outCard" style="touch-action:pan-y">
       <div class="between"><b>Образ ${i + 1} з ${outs.length}</b><span class="sub">${esc(o?.style || '')}</span></div>
@@ -238,8 +259,8 @@ async function renderOutfits(force = false) {
         <button class="btn sm" id="prevO" aria-label="Попередній" style="padding:4px 12px">‹</button>
         <div class="dots" style="margin:0">${outs.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn sm" id="nextO" aria-label="Наступний" style="padding:4px 12px">›</button></div>
-      <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">${sameAsWorn ? '✓ Вдягнуто сьогодні' : worn ? 'Поміняти на цей' : 'Вдягаю'}</button></div>
-      ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">Сьогодні в щоденнику: «${esc(worn.title || 'інший образ')}»</div>` : ''}
+      <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">${sameAsWorn ? (off ? '✓ Обрано на завтра' : '✓ Вдягнуто сьогодні') : worn ? 'Поміняти на цей' : (off ? 'Обираю на завтра' : 'Вдягаю')}</button></div>
+      ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">${off ? 'На завтра обрано' : 'Сьогодні в щоденнику'}: «${esc(worn.title || 'інший образ')}»</div>` : ''}
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Підібрати заново</button>
     </div>
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
@@ -264,22 +285,24 @@ async function renderOutfits(force = false) {
   showLook(`look_${key}_${i}`, imgs, autoLook);
   $('#regen').onclick = () => renderOutfits(true);
   $('#wear').onclick = async () => {
-    if (sameAsWorn) return toast('Цей образ уже записаний на сьогодні');
+    if (sameAsWorn) return toast(off ? 'Цей образ уже обрано на завтра' : 'Цей образ уже записаний на сьогодні');
     const newIds = imgs.map((x) => x.id);
-    // Поміняв образ: знімаємо «вдягав» з речей попереднього, яких немає в новому
-    if (worn) for (const id of worn.ids) {
+    // На завтра — лише план (носіння порахуємо, коли день настане); на сьогодні — одразу рахуємо
+    const counted = worn && !worn.planned;
+    if (counted) for (const id of worn.ids) {
       if (newIds.includes(id)) continue;
       const it = itemById(id);
       if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) });
     }
-    for (const it of imgs) {
-      if (worn?.ids.includes(it.id)) continue;
+    if (!off) for (const it of imgs) {
+      if (counted && worn.ids.includes(it.id)) continue;
       await saveItem({ ...itemById(it.id), wears: (itemById(it.id).wears || 0) + 1, lastWorn: today() });
     }
-    await db.put('diary', { ...(worn || {}), date: today(), ids: newIds, title: o.title, dayType: state.dayType });
-    toast(worn ? 'Поміняв образ у щоденнику' : 'Записав у щоденник. Гарного дня!');
+    await db.put('diary', { ...(worn || {}), date: forDate, ids: newIds, title: o.title, dayType: state.dayType, planned: !!off });
+    toast(off ? (worn ? 'Поміняв образ на завтра' : 'Образ на завтра обрано — Макс його бачить') : worn ? 'Поміняв образ у щоденнику' : 'Записав у щоденник. Гарного дня!');
     renderOutfits();
   };
+
 }
 
 // ---------- Щоденник образів ----------
@@ -1202,7 +1225,12 @@ async function viewChat() {
     <div class="composer"><button class="round" id="att" aria-label="Фото">${I.clip}</button>
       <input type="text" id="txt" placeholder="Напиши або скажи…" enterkeyhint="send">
       <button class="round" id="mic" aria-label="Голос">${I.mic}</button><button class="round pri" id="snd" aria-label="Надіслати">${I.send}</button></div>`;
-  window.scrollTo(0, document.body.scrollHeight);
+  // Відкриваємо на останньому повідомленні (і ще раз, коли довантажаться фото в повідомленнях)
+  const toBottom = () => window.scrollTo(0, document.body.scrollHeight);
+  toBottom();
+  requestAnimationFrame(toBottom);
+  setTimeout(toBottom, 300);
+  m.querySelectorAll('.msg img').forEach((im) => im.addEventListener('load', toBottom, { once: true }));
   let pending = [];
   $('#clear').onclick = async () => { if (confirm('Почати нову розмову?')) { await kv.set('chat', []); viewChat(); } };
   $('#att').onclick = async () => {
@@ -1286,6 +1314,30 @@ async function openChatWith(text) {
   setTimeout(() => sendChat(text, []), 50);
 }
 
+// Що Макс має знати «зараз»: дата, погода сьогодні/завтра, обрані образи, що носив останнім часом
+async function chatContext() {
+  const lines = [];
+  const names = (ids) => ids.map(itemById).filter(Boolean).map((x) => `${x.name} (id ${x.id})`).join(', ');
+  lines.push(`Сьогодні ${new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })}.`);
+  try {
+    if (!state.weather) { state.place = await geocode(state.profile.city || 'Львів'); state.weather = await getWeather(state.place); }
+    lines.push('Погода сьогодні: ' + weatherSummary(state.weather, state.place));
+    lines.push('Погода завтра: ' + weatherTomorrow(state.weather, state.place));
+  } catch { /* без погоди */ }
+  const diary = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1));
+  const t = diary.find((d) => d.date === dayDate(0));
+  const tm = diary.find((d) => d.date === dayDate(1));
+  lines.push(t ? `Обраний образ на сьогодні («${t.title || ''}», ${t.dayType || ''}): ${names(t.ids)}.` : 'На сьогодні образ ще не обрано.');
+  lines.push(tm ? `Обраний образ на ЗАВТРА («${tm.title || ''}», ${tm.dayType || ''}): ${names(tm.ids)}.` : 'На завтра образ ще не обрано (його обирають на екрані «Сьогодні» → «Завтра»).');
+  const past = diary.filter((d) => d.date < dayDate(0)).slice(0, 7);
+  if (past.length) lines.push('Що носив останні дні: ' + past.map((d) => `${d.date}: ${names(d.ids)}`).join('; ') + '.');
+  for (const off of [0, 1]) {
+    const sug = await kv.get(`outfits_${dayDate(off)}_${state.dayType}`);
+    if (sug?.outfits?.length) lines.push(`Запропоновані тобою образи на ${off ? 'завтра' : 'сьогодні'} (${state.dayType}): ` + sug.outfits.map((o, i) => `${i + 1}) «${o.title}»: ${names(o.item_ids || [])}`).join('; ') + '.');
+  }
+  return lines.join('\n');
+}
+
 async function sendChat(text, imgs) {
   if (chatBusy) return toast('Макс ще відповідає…');
   chatBusy = true;
@@ -1315,6 +1367,7 @@ async function sendChat(text, imgs) {
   const live = $('#live');
   try {
     const final = await ai.chatStream({
+      context: await chatContext(),
       profile: state.profile, items: state.items, history,
       onText: (t) => { out += t; if (live.isConnected) { live.innerHTML = md(out); window.scrollTo(0, document.body.scrollHeight); } },
     });
