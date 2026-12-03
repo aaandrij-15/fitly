@@ -4,8 +4,8 @@ import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
 import { db, getDirty, setDirty, onLocalChange } from './db.js';
 
 // Публічні дані проєкту Supabase (не секрет: доступ захищено входом і правилами RLS)
-const SUPABASE_URL = '';
-const SUPABASE_KEY = '';
+const SUPABASE_URL = 'https://tftsahffvjopffvgnsbz.supabase.co';
+const SUPABASE_KEY = 'sb_publishable_wtcJSK3ubtgR2Y1EhruUsw_YViDNzSX';
 
 export const cloudReady = () => !!(SUPABASE_URL && SUPABASE_KEY);
 let sb = null;
