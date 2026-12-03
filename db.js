@@ -1,4 +1,5 @@
 // Локальна база на пристрої (IndexedDB): речі гардероба, налаштування, щоденник образів.
+// Кожна зміна позначається як «несинхронізована», щоб хмара (sync.js) відправила її на інші пристрої.
 const DB_NAME = 'fitly';
 const VERSION = 1;
 let dbPromise;
@@ -30,11 +31,39 @@ async function run(store, mode, fn) {
   });
 }
 
+// ---------- Позначки для синхронізації ----------
+const LOCAL_ONLY = new Set(['pushSub']); // те, що стосується лише цього пристрою
+const DIRTY = 'fitly_dirty';
+export function getDirty() { try { return JSON.parse(localStorage.getItem(DIRTY) || '{}'); } catch { return {}; } }
+export function setDirty(d) { localStorage.setItem(DIRTY, JSON.stringify(d)); }
+const keyOf = (store, value, key) => (key !== undefined ? key : store === 'items' ? value.id : value.date);
+let onChange = () => {};
+export function onLocalChange(fn) { onChange = fn; }
+function mark(store, key, deleted = false) {
+  if (store === 'kv' && LOCAL_ONLY.has(key)) return;
+  const d = getDirty();
+  d[`${store}|${key}`] = { t: Date.now(), deleted };
+  setDirty(d);
+  onChange();
+}
+
 export const db = {
   all: (store) => run(store, 'readonly', (s) => s.getAll()),
   get: (store, key) => run(store, 'readonly', (s) => s.get(key)),
-  put: (store, value, key) => run(store, 'readwrite', (s) => (key === undefined ? s.put(value) : s.put(value, key))),
-  del: (store, key) => run(store, 'readwrite', (s) => s.delete(key)),
+  allKeys: (store) => run(store, 'readonly', (s) => s.getAllKeys()),
+  put: async (store, value, key) => {
+    const r = await run(store, 'readwrite', (s) => (key === undefined ? s.put(value) : s.put(value, key)));
+    mark(store, keyOf(store, value, key));
+    return r;
+  },
+  del: async (store, key) => {
+    const r = await run(store, 'readwrite', (s) => s.delete(key));
+    mark(store, key, true);
+    return r;
+  },
+  // Запис із хмари — без позначки «змінено» (щоб не відправляти назад)
+  putRaw: (store, value, key) => run(store, 'readwrite', (s) => (store === 'kv' ? s.put(value, key) : s.put(value))),
+  delRaw: (store, key) => run(store, 'readwrite', (s) => s.delete(key)),
 };
 
 export const kv = {

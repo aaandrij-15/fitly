@@ -2,6 +2,7 @@ import { db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary, tripForecast } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
 import { tryOn, getHfToken, setHfToken } from './tryon.js';
+import * as cloud from './sync.js';
 import * as ai from './ai.js';
 
 // ---------- Дрібниці ----------
@@ -1309,6 +1310,45 @@ async function analysisFlow(kind) {
   };
 }
 
+// ---------- Хмара ----------
+let cloudStatus = '';
+async function renderCloud(box) {
+  if (!box) return;
+  if (!cloud.cloudReady()) { box.innerHTML = '<b>Хмара</b><div class="sub" style="margin-top:4px">Скоро: один гардероб на телефоні й ноутбуці.</div>'; return; }
+  const user = await cloud.currentUser();
+  if (!user) {
+    box.innerHTML = `<b>Хмара: телефон + ноутбук</b>
+      <div class="sub" style="margin-top:4px">Увійди тут і на іншому пристрої з тією самою поштою — гардероб, профіль, чат і все інше будуть однакові й не загубляться. Ключ Claude у хмару не йде.</div>
+      <input id="cEmail" type="email" placeholder="пошта" style="margin-top:8px" autocomplete="username">
+      <input id="cPass" type="password" placeholder="пароль (мін. 6 символів)" style="margin-top:6px" autocomplete="current-password">
+      <div class="btns"><button class="btn" id="cNew">Створити акаунт</button><button class="btn pri" id="cIn">Увійти</button></div><div id="cMsg"></div>`;
+    const go = async (create) => {
+      const email = $('#cEmail', box).value.trim(), pass = $('#cPass', box).value;
+      if (!email || pass.length < 6) return ($('#cMsg', box).innerHTML = errBox('Впиши пошту й пароль від 6 символів'));
+      $('#cMsg', box).innerHTML = loading(create ? 'Створюю акаунт…' : 'Входжу…');
+      try { await cloud.signIn(email, pass, create); renderCloud(box); }
+      catch (e) { $('#cMsg', box).innerHTML = errBox(e); }
+    };
+    $('#cNew', box).onclick = () => go(true);
+    $('#cIn', box).onclick = () => go(false);
+    return;
+  }
+  box.innerHTML = `<div class="between"><b>Хмара</b><span class="sub" id="cSt">${esc(cloudStatus)}</span></div>
+    <div class="sub" style="margin-top:4px">Увійшов як ${esc(user.email)}. Зміни синхронізуються самі.</div>
+    <div class="btns"><button class="btn sm" id="cSync">Синхронізувати зараз</button><button class="btn sm" id="cOut">Вийти</button></div>`;
+  $('#cSync', box).onclick = () => cloud.syncNow();
+  $('#cOut', box).onclick = async () => { if (confirm('Вийти з хмари на цьому пристрої? Дані на телефоні лишаться.')) { await cloud.signOut(); renderCloud(box); } };
+}
+cloud.onSyncStatus(async (st) => {
+  cloudStatus = st.state === 'busy' ? 'синхронізую…' : st.state === 'ok' ? `✓ ${st.at.toLocaleTimeString('uk-UA', { hour: '2-digit', minute: '2-digit' })}` : st.state === 'error' ? '⚠ ' + st.message : '';
+  const el = $('#cSt'); if (el) el.textContent = cloudStatus;
+  if (st.state === 'ok' && st.changed) {
+    await loadAll();
+    customMax = (await kv.get('maxAvatar')) || null;
+    if (!document.querySelector('.sheet-bg')) render();
+  }
+});
+
 // ---------- ПРОФІЛЬ ----------
 function openProfile() {
   const p = state.profile;
@@ -1347,6 +1387,7 @@ function openProfile() {
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
       <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
       <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button></div>
+    <div class="card" id="cloudCard"></div>
     <div class="card"><b>Аналіз фігури й обличчя</b>
       <div class="sub" style="margin-top:4px">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
       <div class="btns"><button class="btn sm" id="anBody">Фігура</button><button class="btn sm" id="anFace">Обличчя й зачіска</button></div>
@@ -1376,6 +1417,7 @@ function openProfile() {
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
   };
   $('#exp', el).onclick = exportBackup;
+  renderCloud($('#cloudCard', el));
   $('#pushBtn', el).onclick = () => enablePush($('#pushOut', el));
   $('#anBody', el).onclick = () => analysisFlow('body');
   $('#anFace', el).onclick = () => analysisFlow('face');
@@ -1463,6 +1505,7 @@ async function saveShopPhotos() {
   customMax = (await kv.get('maxAvatar')) || null;
   render();
   saveShopPhotos();
+  cloud.startAutoSync();
   if (new URLSearchParams(location.search).get('morning') === '1' && ai.getKey()) setTimeout(() => $('#gen')?.click(), 1500);
   if (!state.profile.name) openProfile();
   else if (!ai.getKey()) setTimeout(() => toast('Додай ключ Claude API у профілі — кружечок угорі'), 800);
