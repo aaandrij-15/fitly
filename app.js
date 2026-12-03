@@ -346,7 +346,7 @@ async function storageSheet(it, again = false) {
   box.innerHTML = loading('Макс складає поради й шукає відео…') + '<div class="sub" style="text-align:center">Це може зайняти до хвилини</div>';
   try {
     const r = await ai.storageGuide(it);
-    await saveItem({ ...itemById(it.id), storageGuide: r.guide, storageVideos: r.videos, storageFold: r.fold });
+    await saveItem({ ...itemById(it.id), storageGuide: r.guide, storageVideos: r.videos, storageFold: r.fold, ...(r.short ? { storage: r.short } : {}) });
     show(r.guide, r.videos);
   } catch (e) { box.innerHTML = errBox(e); }
 }
