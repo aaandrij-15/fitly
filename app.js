@@ -289,7 +289,7 @@ function itemSheet(it) {
       img = await cutoutOnWhite(file, (p) => { const l = $('.loading', box); if (l) l.lastChild.textContent = `Вирізаю фон… ${p}%`; });
     } catch (e) {
       console.warn(e);
-      img = await fileToJpeg(file, 900);
+      img = await fileToJpeg(file, 1600, 0.92);
       toast('Фон не вирізався — збережу фото як є');
     }
     it.img = img;
@@ -332,7 +332,7 @@ async function addFromPhoto(file, extra = {}) {
     img = await cutoutOnWhite(file, (p) => { const l = $('.loading', st); if (l) l.lastChild.textContent = `Вирізаю фон… ${p}%`; });
   } catch (e) {
     console.warn(e);
-    img = await fileToJpeg(file, 900);
+    img = await fileToJpeg(file, 1600, 0.92);
     toast('Фон не вирізався — збережу фото як є');
   }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${loading('Макс розпізнає річ…')}`;
@@ -424,7 +424,7 @@ async function viewShop() {
 
 async function shopPick() {
   const files = await pickFiles({ multiple: true });
-  for (const f of files.slice(0, 4)) shopPhotos.push(await fileToJpeg(f, 1280));
+  for (const f of files.slice(0, 4)) shopPhotos.push(await fileToJpeg(f, 2000, 0.92));
   shopPhotos = shopPhotos.slice(-4);
   if (state.tab === 'shop') viewShop();
 }
@@ -436,7 +436,7 @@ async function shopEvaluate(price, note) {
     const r = await ai.evaluateShopItem({ profile: state.profile, items: state.items, photos: shopPhotos, price, note });
     showShopResult(r, shopPhotos[0], price);
     const hist = (await kv.get('shop_history')) || [];
-    hist.unshift({ date: today(), thumb: await shrink(shopPhotos[0]), photo: await fileToJpeg(await (await fetch(shopPhotos[0])).blob(), 900), price, r });
+    hist.unshift({ date: today(), thumb: await shrink(shopPhotos[0]), photo: await fileToJpeg(await (await fetch(shopPhotos[0])).blob(), 1800, 0.9), price, r });
     await kv.set('shop_history', hist.slice(0, 30));
   } catch (e) { res.innerHTML = `<div class="card">${errBox(e)}</div>`; }
 }
