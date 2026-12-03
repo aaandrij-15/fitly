@@ -232,7 +232,7 @@ function viewWardrobe() {
     <button class="btn pri sm" id="add">+ Додати</button></div>
     <div class="chips" id="cats">${cats.map((c) => `<button class="chip ${c === state.filter ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}${c !== 'Усе' ? ` ${items.filter((i) => i.category === c).length}` : ''}</button>`).join('')}</div>
     ${items.length ? `<div class="grid">${shown.map((it) => `<button class="g" data-id="${it.id}">
-        ${it.inWash ? '<span class="badge">прання</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
+        ${it.inWash ? '<span class="badge">прання</span>' : ''}${it.setId ? '<span class="badge set">комплект</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
         <div class="cap">${esc(it.name)}${it.wears ? ` · ${it.wears}×` : ''}</div></button>`).join('')}</div>`
       : `<div class="card empty">Тут будуть твої речі на білому фоні, розкладені по розділах.<br>
         <button class="btn pri" id="add2">Сфотографувати річ</button></div>`}
@@ -283,6 +283,7 @@ function itemSheet(it) {
         : `<div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
     </div>
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
+    ${setBlock(it)}
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
   s.el.querySelectorAll('[data-big]').forEach((im) => (im.onclick = () => sheet(`<img class="preview" src="${im.src}" alt="" style="aspect-ratio:auto">`)));
@@ -307,6 +308,9 @@ function itemSheet(it) {
     if (state.tab === 'wardrobe') viewWardrobe();
   };
   $('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); };
+  s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
+  $('#toSet', s.el).onclick = () => { s.close(); pickSetItems(it); };
+  $('#leaveSet', s.el) && ($('#leaveSet', s.el).onclick = async () => { await leaveSet(it); s.close(); itemSheet(itemById(it.id)); render(); });
   $('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 образи з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); };
   $('#save', s.el).onclick = async () => { await saveItem(readForm(s.el, it)); s.close(); render(); };
   $('#del', s.el).onclick = async () => {
@@ -315,6 +319,52 @@ function itemSheet(it) {
     state.items = state.items.filter((x) => x.id !== it.id);
     s.close(); render();
   };
+}
+
+// ---------- Комплекти ----------
+const setMates = (it) => (it.setId ? state.items.filter((x) => x.setId === it.setId && x.id !== it.id) : []);
+
+function setBlock(it) {
+  const mates = setMates(it);
+  return `<div class="card"><div class="between"><b>Комплект</b>${mates.length ? '<button class="btn sm" id="leaveSet">Прибрати з комплекту</button>' : ''}</div>
+    ${mates.length ? `<div class="sub" style="margin-top:4px">Ця річ у комплекті з:</div>
+      <div class="outfit">${mates.map((m) => `<button data-open="${m.id}" style="text-align:left"><img src="${m.img || NOPHOTO}" alt=""><div class="sub" style="font-size:11px;margin-top:3px">${esc(m.name)}</div></button>`).join('')}</div>`
+      : '<div class="sub" style="margin-top:4px">Об’єднай з іншими речами — наприклад, штани й светр від одного костюма. Макс знатиме, що їх можна носити разом.</div>'}
+    <button class="btn sm full" style="margin-top:10px" id="toSet">+ Додати в комплект</button></div>`;
+}
+
+function pickSetItems(it) {
+  const others = state.items.filter((x) => x.id !== it.id && !(it.setId && x.setId === it.setId));
+  if (!others.length) return toast('Спершу додай у гардероб ще хоч одну річ');
+  const chosen = new Set();
+  const s = sheet(`<div class="h" style="margin-top:0">Комплект з «${esc(it.name)}»</div>
+    <div class="sub">Вибери речі, які йдуть разом із нею</div>
+    <div class="grid">${others.map((x) => `<button class="g" data-pick="${x.id}">${x.setId ? '<span class="badge set">комплект</span>' : ''}<img src="${x.img || NOPHOTO}" alt=""><div class="cap">${esc(x.name)}</div></button>`).join('')}</div>
+    <button class="btn pri full" style="margin-top:14px" id="saveSet">Об'єднати</button>`);
+  s.el.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => {
+    const id = b.dataset.pick;
+    if (chosen.has(id)) chosen.delete(id); else chosen.add(id);
+    b.classList.toggle('picked', chosen.has(id));
+  }));
+  $('#saveSet', s.el).onclick = async () => {
+    if (!chosen.size) return toast('Вибери хоча б одну річ');
+    const picked = [...chosen].map(itemById);
+    // Якщо хтось уже в комплекті — приєднуємо всіх до нього, інакше створюємо новий
+    const setId = it.setId || picked.find((x) => x.setId)?.setId || 'set_' + uid();
+    const oldSets = new Set([it, ...picked].map((x) => x.setId).filter((v) => v && v !== setId));
+    const all = [it, ...picked, ...state.items.filter((x) => oldSets.has(x.setId))];
+    for (const x of all) await saveItem({ ...itemById(x.id), setId });
+    s.close();
+    toast('Комплект збережено');
+    render();
+    itemSheet(itemById(it.id));
+  };
+}
+
+async function leaveSet(it) {
+  const mates = setMates(it);
+  await saveItem({ ...it, setId: '' });
+  if (mates.length === 1) await saveItem({ ...mates[0], setId: '' });
 }
 
 async function addItemFlow() {

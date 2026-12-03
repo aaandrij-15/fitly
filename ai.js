@@ -83,12 +83,15 @@ export function stylistSystem(profile, wardrobeText) {
 - Іноді пропонуєш щось нове, але основа — його стиль.
 - Купує і платить він сам; ти даєш поради, посилання й розмір.
 
-Його гардероб (id | розділ | назва | колір | матеріал | сезон | тепло 1-5 | посадка | стан):
+Речі з однаковою позначкою «комплект K…» — один комплект (напр. костюм): їх можна носити разом як комплект, а можна й окремо з іншими речами.
+Його гардероб (id | розділ | назва | колір | матеріал | сезон | тепло 1-5 | посадка | стан | комплект):
 ${wardrobeText || '(поки порожній)'}`;
 }
 
 export function wardrobeText(items) {
-  return items.map((i) => [i.id, i.category, i.name, i.color, i.material, i.season, i.warmth, i.fit, i.inWash ? 'У ПРАННІ' : 'доступна'].join(' | ')).join('\n');
+  const sets = [...new Set(items.map((i) => i.setId).filter(Boolean))];
+  return items.map((i) => [i.id, i.category, i.name, i.color, i.material, i.season, i.warmth, i.fit, i.inWash ? 'У ПРАННІ' : 'доступна',
+    i.setId ? `комплект K${sets.indexOf(i.setId) + 1}` : ''].join(' | ')).join('\n');
 }
 
 // ---------- Розпізнавання речі ----------
