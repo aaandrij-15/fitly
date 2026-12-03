@@ -91,3 +91,5 @@ a{color:inherit}
 .seg{display:flex;background:var(--chip);border-radius:12px;padding:3px}
 .seg button{flex:1;padding:8px;border-radius:10px;font-size:13px}
 .seg .on{background:var(--card);font-weight:600}
+.sheet{position:relative}
+.sheet .x{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;background:var(--chip);font-size:15px;color:var(--muted);display:flex;align-items:center;justify-content:center;z-index:2}

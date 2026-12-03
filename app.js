@@ -21,11 +21,27 @@ function toast(text) {
 function sheet(html) {
   const bg = document.createElement('div');
   bg.className = 'sheet-bg';
-  bg.innerHTML = `<div class="sheet"><div class="grab"></div>${html}</div>`;
+  bg.innerHTML = `<div class="sheet"><div class="grab"></div><button class="x" aria-label="Закрити">✕</button>${html}</div>`;
+  const sh = bg.firstElementChild;
   const close = () => bg.remove();
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
+  sh.querySelector('.x').onclick = close;
+  // Закриття свайпом вниз (коли вікно прокручене до самого верху)
+  let y0 = null, dy = 0;
+  sh.addEventListener('touchstart', (e) => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  sh.addEventListener('touchmove', (e) => {
+    if (y0 === null) return;
+    dy = e.touches[0].clientY - y0;
+    if (dy > 0) { sh.style.transform = `translateY(${dy}px)`; e.preventDefault(); }
+  }, { passive: false });
+  sh.addEventListener('touchend', () => {
+    if (y0 === null) return;
+    if (dy > 90) close();
+    else { sh.style.transition = 'transform .2s'; sh.style.transform = ''; setTimeout(() => (sh.style.transition = ''), 200); }
+    y0 = null;
+  });
   document.body.appendChild(bg);
-  return { el: bg.firstElementChild, close };
+  return { el: sh, close };
 }
 
 // На iPhone поле вибору файлу має бути в сторінці, інакше Safari «губить» вибраний файл.
