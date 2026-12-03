@@ -79,3 +79,19 @@ export function dataUrlToBlock(dataUrl) {
   const media = head.slice(5, head.indexOf(';'));
   return { type: 'image', source: { type: 'base64', media_type: media, data } };
 }
+
+// Скачує фото з сайту магазину й зберігає в програмі, щоб воно не зникло, коли товар знімуть з продажу.
+// Сайти магазинів зазвичай не дають браузеру скачати фото напряму, тому запасний шлях — через сервіс wsrv.nl.
+export async function downloadImage(url) {
+  const tries = [url, `https://wsrv.nl/?url=${encodeURIComponent(url)}&w=1200&output=jpg`];
+  for (const u of tries) {
+    try {
+      const r = await fetch(u, { mode: 'cors' });
+      if (!r.ok) continue;
+      const blob = await r.blob();
+      if (!blob.type.startsWith('image/')) continue;
+      return await fileToJpeg(blob, 1000, 0.88);
+    } catch { /* пробуємо наступний шлях */ }
+  }
+  throw new Error('Фото з сайту не скачалось');
+}

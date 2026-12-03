@@ -1,6 +1,6 @@
 import { db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary } from './weather.js';
-import { fileToJpeg, cutoutOnWhite } from './images.js';
+import { fileToJpeg, cutoutOnWhite, downloadImage } from './images.js';
 import * as ai from './ai.js';
 
 // ---------- Дрібниці ----------
@@ -361,11 +361,15 @@ async function addFromLink() {
     $('#st', s.el).innerHTML = loading('Макс відкриває сторінку…');
     try {
       const d = await ai.itemFromLink(url);
-      const img = d.image_url || '';
+      let img = d.image_url || '';
+      if (img) {
+        $('#st', s.el).innerHTML = loading('Зберігаю фото з сайту…');
+        try { img = await downloadImage(img); } catch (e) { console.warn(e); }
+      }
       $('#st', s.el).innerHTML = `${img ? `<img class="preview" style="margin-top:12px" src="${esc(img)}" alt="">` : ''}${itemForm(d)}
         <button class="btn pri full" style="margin-top:12px" id="ok">Додати в гардероб</button>`;
       $('#ok', s.el).onclick = async () => {
-        await saveItem({ ...readForm(s.el, d), id: uid(), img, url, storage: d.storage, care: d.care, style: d.style, warmth: d.warmth, added: Date.now(), wears: 0 });
+        await saveItem({ ...readForm(s.el, d), id: uid(), img, imgUrl: d.image_url || '', url, storage: d.storage, care: d.care, style: d.style, warmth: d.warmth, added: Date.now(), wears: 0 });
         s.close(); toast('Додано в гардероб'); render();
       };
     } catch (e) { $('#st', s.el).innerHTML = errBox(e); }
@@ -643,10 +647,27 @@ async function importBackup() {
   }
 }
 
+// Речі, додані за посиланням раніше, тримали лише адресу фото на сайті. Скачуємо їх у програму.
+async function saveShopPhotos() {
+  const todo = state.items.filter((i) => /^https?:/.test(i.img || ''));
+  if (!todo.length) return;
+  let ok = 0;
+  for (const it of todo) {
+    try {
+      const img = await downloadImage(it.img);
+      await saveItem({ ...it, img, imgUrl: it.img });
+      ok++;
+    } catch (e) { console.warn('Фото не скачалось', it.name, e); }
+  }
+  if (ok) { toast(`Зберіг у програмі фото ${ok} ${ok === 1 ? 'речі' : 'речей'} із сайтів`); if (state.tab === 'wardrobe') viewWardrobe(); }
+  if (ok < todo.length) setTimeout(() => toast(`Фото ${todo.length - ok} речей уже зникли з сайту — додай своє через «Змінити фото»`), ok ? 2800 : 0);
+}
+
 // ---------- Старт ----------
 (async () => {
   await loadAll();
   render();
+  saveShopPhotos();
   if (!state.profile.name) openProfile();
   else if (!ai.getKey()) setTimeout(() => toast('Додай ключ Claude API у профілі — кружечок угорі'), 800);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
