@@ -291,6 +291,24 @@ function gallery(it) {
   return [...new Set([it.img, ...(it.photos || []), it.siteImg].filter(Boolean))];
 }
 
+// Поради щодо зберігання: генеруються один раз і зберігаються в речі
+async function storageSheet(it, again = false) {
+  const s = sheet(`<div class="h" style="margin-top:0">Як зберігати</div><div class="sub">${esc(it.name)}</div><div id="sg"></div>`);
+  const box = $('#sg', s.el);
+  const show = (text) => {
+    box.innerHTML = `<div class="card" style="white-space:pre-wrap;line-height:1.55;font-size:14px">${esc(text).replace(/^([^•\n][^\n]{0,40}:)/gm, '<b>$1</b>')}</div>
+      <button class="btn sm full" style="margin-top:10px" id="sgAgain">Оновити поради</button>`;
+    $('#sgAgain', s.el).onclick = () => { s.close(); storageSheet(itemById(it.id), true); };
+  };
+  if (it.storageGuide && !again) return show(it.storageGuide);
+  box.innerHTML = loading('Макс складає поради…');
+  try {
+    const text = (await ai.storageGuide(it)).trim();
+    await saveItem({ ...itemById(it.id), storageGuide: text });
+    show(text);
+  } catch (e) { box.innerHTML = errBox(e); }
+}
+
 function photoSheet(it, p, parent) {
   const isMain = p === it.img;
   const s = sheet(`<img class="preview" src="${esc(p)}" alt="">
@@ -330,6 +348,7 @@ function itemSheet(it) {
            ${it.density ? `<div class="line"><span>Тканина</span><b>${esc(it.density)}</b></div>` : ''}
            <div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
     </div>
+    <button class="btn full" style="margin-top:10px" id="howStore">${it.storageGuide ? 'Як зберігати — поради Макса' : 'Як зберігати — запитати Макса'}</button>
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
     ${setBlock(it)}
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
@@ -380,6 +399,7 @@ function itemSheet(it) {
     if (state.tab === 'wardrobe') viewWardrobe();
   };
   $('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); };
+  $('#howStore', s.el).onclick = () => storageSheet(itemById(it.id));
   s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
   $('#toSet', s.el).onclick = () => { s.close(); pickSetItems(it); };
   $('#leaveSet', s.el) && ($('#leaveSet', s.el).onclick = async () => { await leaveSet(it); s.close(); itemSheet(itemById(it.id)); render(); });
