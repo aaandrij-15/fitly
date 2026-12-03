@@ -324,7 +324,7 @@ async function addItemFlow() {
   $('#ln', s.el).onclick = () => { s.close(); addFromLink(); };
 }
 
-async function addFromPhoto(file) {
+async function addFromPhoto(file, extra = {}) {
   const s = sheet(`<div id="st">${loading('Вирізаю фон…')}</div>`);
   const st = $('#st', s.el);
   let img;
@@ -336,9 +336,9 @@ async function addFromPhoto(file) {
     toast('Фон не вирізався — збережу фото як є');
   }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${loading('Макс розпізнає річ…')}`;
-  let d = { name: '', category: 'Інше', color: '', material: '', season: 'всесезон', fit: 'звичайна', style: '', warmth: 3, storage: '', care: '' };
+  let d = { name: '', category: 'Інше', color: '', material: '', season: 'всесезон', fit: 'звичайна', style: '', warmth: 3, storage: '', care: '', ...extra };
   let err = '';
-  try { d = { ...d, ...(await ai.recognizeItem(img)) }; } catch (e) { err = errBox(e); }
+  try { d = { ...d, ...(await ai.recognizeItem(img)), ...extra }; } catch (e) { err = errBox(e); }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${err}
     <div class="sub" style="margin-top:10px">Перевір і за потреби виправ:</div>${itemForm(d)}
     <div class="btns"><button class="btn" id="cancel">Скасувати</button><button class="btn pri" id="ok">Додати в гардероб</button></div>`;
@@ -419,7 +419,7 @@ async function viewShop() {
   $('#clr').onclick = () => { shopPhotos = []; viewShop(); };
   $('#eval').onclick = () => shopEvaluate($('#price').value, $('#note').value);
   $('#find').onclick = () => { const q = $('#q').value.trim(); if (q) openChatWith(`Знайди мені в інтернеті: ${q}. Дай 3-5 варіантів із цінами й посиланнями, який розмір брати і як вписати в мій гардероб.`); };
-  m.querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => { $('#res').innerHTML = shopResult(hist[+b.dataset.h].r); $('#res').scrollIntoView({ behavior: 'smooth' }); }));
+  m.querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => { const h = hist[+b.dataset.h]; showShopResult(h.r, h.photo || h.thumb, h.price); $('#res').scrollIntoView({ behavior: 'smooth' }); }));
 }
 
 async function shopPick() {
@@ -434,9 +434,9 @@ async function shopEvaluate(price, note) {
   res.innerHTML = `<div class="card">${loading('Макс оцінює й шукає дешевше…')}<div class="sub" style="text-align:center">Це може зайняти до хвилини</div></div>`;
   try {
     const r = await ai.evaluateShopItem({ profile: state.profile, items: state.items, photos: shopPhotos, price, note });
-    res.innerHTML = shopResult(r);
+    showShopResult(r, shopPhotos[0], price);
     const hist = (await kv.get('shop_history')) || [];
-    hist.unshift({ date: today(), thumb: await shrink(shopPhotos[0]), r });
+    hist.unshift({ date: today(), thumb: await shrink(shopPhotos[0]), photo: await fileToJpeg(await (await fetch(shopPhotos[0])).blob(), 900), price, r });
     await kv.set('shop_history', hist.slice(0, 30));
   } catch (e) { res.innerHTML = `<div class="card">${errBox(e)}</div>`; }
 }
@@ -444,6 +444,18 @@ async function shopEvaluate(price, note) {
 async function shrink(dataUrl) {
   const blob = await (await fetch(dataUrl)).blob();
   return fileToJpeg(blob, 200, 0.7);
+}
+
+// Результат оцінки + кнопка «Додати в гардероб» (перше фото, фон вирізається автоматично).
+function showShopResult(r, photo, price) {
+  const res = $('#res');
+  res.innerHTML = shopResult(r) + (photo ? `<button class="btn pri full" style="margin-top:12px" id="toWardrobe">+ Додати в гардероб</button>
+    <div class="sub" style="text-align:center;margin-top:6px">Купив або вже маєш — річ одразу з'явиться в гардеробі</div>` : '');
+  const b = $('#toWardrobe');
+  if (b) b.onclick = async () => {
+    const blob = await (await fetch(photo)).blob();
+    await addFromPhoto(blob, price ? { price } : {});
+  };
 }
 
 function shopResult(r) {
