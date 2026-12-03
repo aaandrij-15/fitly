@@ -1345,7 +1345,11 @@ cloud.onSyncStatus(async (st) => {
   if (st.state === 'ok' && st.changed) {
     await loadAll();
     customMax = (await kv.get('maxAvatar')) || null;
-    if (!document.querySelector('.sheet-bg')) render();
+    // Відкрите вікно могло показувати старі дані — закриваємо, щоб випадково не перезаписати новіші
+    const hadSheet = !!document.querySelector('.sheet-bg');
+    document.querySelectorAll('.sheet-bg').forEach((x) => x.remove());
+    render();
+    if (hadSheet) toast('Дані з хмари завантажено');
   }
 });
 
