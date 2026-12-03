@@ -1,6 +1,7 @@
 import { db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
+import { tryOn, getHfToken, setHfToken } from './tryon.js';
 import * as ai from './ai.js';
 
 // ---------- Дрібниці ----------
@@ -266,7 +267,7 @@ function readSeasons(el) {
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-season]'); if (b) b.classList.toggle('on'); });
 
 // Тип речі визначає, які поля показувати
-const ACC_TYPES = ['Годинник', 'Ланцюжок / прикраса', 'Браслет', 'Каблучка', 'Кепка / шапка', 'Окуляри', 'Ремінь', 'Сумка / рюкзак', 'Шарф / рукавиці', 'Інше'];
+const ACC_TYPES = ['Телефон / чохол', 'Годинник', 'Ланцюжок / прикраса', 'Браслет', 'Каблучка', 'Кепка / шапка', 'Окуляри', 'Ремінь', 'Сумка / рюкзак', 'Шарф / рукавиці', 'Інше'];
 const PERF_TIME = ['Будь-коли', 'День', 'Вечір'];
 const POWER = { 1: 'ледь чутний', 2: 'легкий', 3: 'середній', 4: 'сильний', 5: 'дуже сильний' };
 function kindOf(cat) {
@@ -456,6 +457,8 @@ function itemSheet(it) {
     <button class="btn sm full" style="margin-top:8px" id="chkStore">${I.cam} Чи правильно я зберігаю? (фото/відео)</button>
     ${it.storageCheck ? `<div class="sub" style="margin-top:6px;text-align:center">Остання перевірка ${esc(it.storageCheck.date)}: <b>${esc(it.storageCheck.verdict)}</b></div>` : ''}
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
+    ${kindOf(it.category) === 'clothes' ? `<button class="btn pri full" style="margin-top:8px" id="tryMe">Приміряти на мені</button>` : ''}
+    ${(it.tryons || []).length ? `<div class="sub" style="margin-top:8px">Примірки:</div><div class="thumbs">${it.tryons.map((p) => `<img src="${p}" alt="" data-big="1">`).join('')}</div>` : ''}
     ${setBlock(it)}
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
@@ -511,6 +514,7 @@ function itemSheet(it) {
   s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
   $('#toSet', s.el).onclick = () => { s.close(); pickSetItems(it); };
   $('#leaveSet', s.el) && ($('#leaveSet', s.el).onclick = async () => { await leaveSet(it); s.close(); itemSheet(itemById(it.id)); render(); });
+  $('#tryMe', s.el) && ($('#tryMe', s.el).onclick = () => tryOnFlow(it.img, it.name, it.id));
   $('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 образи з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); };
   $('#save', s.el).onclick = async () => { await saveItem(readForm(s.el, it)); s.close(); render(); };
   $('#del', s.el).onclick = async () => {
@@ -697,6 +701,28 @@ async function addFromLink() {
   };
 }
 
+// ---------- Примірка ----------
+async function tryOnFlow(garmentImg, desc, itemId) {
+  let person = await kv.get('tryonPhoto');
+  if (!person) {
+    const [f] = await pickFiles();
+    if (!f) return;
+    person = await fileToJpeg(f, 1400, 0.92);
+    await kv.set('tryonPhoto', person);
+    toast('Твоє фото збережено для наступних примірок (змінити — у Профілі)');
+  }
+  const s = sheet(`<div class="h" style="margin-top:0">Примірка</div><div id="tr">${loading('Підключаюсь…')}</div>`);
+  const box = $('#tr', s.el);
+  try {
+    const img = await tryOn(person, garmentImg, desc, (t) => { const l = $('.loading', box); if (l) l.lastChild.textContent = t; });
+    box.innerHTML = `<img class="preview" src="${img}" alt="" style="aspect-ratio:3/4;object-fit:cover">
+      <div class="sub" style="margin-top:6px">Це приблизний вигляд: колір і фасон передаються добре, точну посадку й довжину — ні.</div>
+      <div class="btns"><a class="btn" href="${img}" download="fitly-tryon.jpg">Зберегти фото</a><button class="btn pri" id="trAsk">Спитати Макса</button></div>`;
+    $('#trAsk', s.el).onclick = () => { s.close(); state.tab = 'chat'; render(); setTimeout(() => sendChat('Ось як ця річ виглядає на мені (примірка). Як тобі? Пасує? З чим носити?', [img]), 50); };
+    if (itemId) { const it = itemById(itemId); await saveItem({ ...it, tryons: [img, ...(it.tryons || [])].slice(0, 3) }); }
+  } catch (e) { box.innerHTML = errBox(e) + '<div class="sub" style="margin-top:8px">Примірка працює для верхнього одягу: футболок, сорочок, светрів, худі, курток.</div>'; }
+}
+
 // ---------- КАМЕРА ----------
 function cameraMenu() {
   const s = sheet(`<div class="h" style="margin-top:0">Що фотографуємо?</div>
@@ -772,6 +798,10 @@ function showShopResult(r, photo, price, labels) {
   const res = $('#res');
   res.innerHTML = shopResult(r) + (photo ? `<button class="btn pri full" style="margin-top:12px" id="toWardrobe">+ Додати в гардероб</button>
     <div class="sub" style="text-align:center;margin-top:6px">Купив або вже маєш — річ одразу з'явиться в гардеробі</div>` : '');
+  if (photo) {
+    res.insertAdjacentHTML('beforeend', '<button class="btn full" style="margin-top:8px" id="shopTry">Приміряти на мені</button>');
+    $('#shopTry').onclick = () => tryOnFlow(photo, 'clothing item');
+  }
   const b = $('#toWardrobe');
   if (b) b.onclick = async () => {
     const blob = await (await fetch(photo)).blob();
@@ -923,7 +953,14 @@ function openProfile() {
       <div class="row">${field('Звичайний розмір взуття', inp('p_shoe', p.shoeSize, '46'))}${field('Ширина / підйом стопи', inp('p_footNote', p.footNote, 'широка, високий підйом…'))}</div>
     </div>
     <label class="f">Мірки (заповнимо пізніше)</label><textarea id="p_meas" placeholder="Шия 41, груди 108, талія 88, плечі 50, рука 66, нога (внутр. шов) 88, стопа 29 см, взуття 45. Ідеально сідають: Zara L, Nike XL…">${esc(p.measurements)}</textarea>
+    <label class="f">Завжди при мені (телефон, чохол, годинник…)</label>${inp('p_always', p.always, 'iPhone 17 Pro сріблястий, чорний шкіряний чохол')}
     <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>
+    <div class="card"><b>Примірка на мені</b>
+      <div class="sub" style="margin-top:4px">Сфотографуйся прямо, на весь зріст або до пояса, руки вздовж тіла, у простому одязі. Безкоштовно; зберігається тільки на телефоні.</div>
+      <div class="thumbs" id="tryPh"></div>
+      <button class="btn sm full" style="margin-top:8px" id="tryPhBtn">${I.cam} Моє фото для примірки</button>
+      <label class="f">Токен Hugging Face (необов'язково — більше примірок на день)</label>
+      <input id="hfTok" type="password" placeholder="hf_…" value="${esc(getHfToken())}"></div>
     <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни образів, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
       <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button></div>
@@ -948,14 +985,25 @@ function openProfile() {
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
   };
   $('#exp', el).onclick = exportBackup;
+  kv.get('tryonPhoto').then((p) => { if (p) $('#tryPh', el).innerHTML = `<img src="${p}" alt="">`; });
+  $('#tryPhBtn', el).onclick = async () => {
+    const [f] = await pickFiles();
+    if (!f) return;
+    const p = await fileToJpeg(f, 1400, 0.92);
+    await kv.set('tryonPhoto', p);
+    $('#tryPh', el).innerHTML = `<img src="${p}" alt="">`;
+    toast('Фото для примірки збережено');
+  };
   $('#imp', el).onclick = importBackup;
   $('#psave', el).onclick = async () => {
     ai.setKey($('#key', el).value);
+    setHfToken($('#hfTok', el).value);
     Object.assign(p, {
       name: $('#p_name', el).value.trim(), height: +$('#p_h', el).value || '', weight: +$('#p_w', el).value || '',
       city: $('#p_city', el).value.trim() || 'Львів', heat: $('#p_heat', el).value, measurements: $('#p_meas', el).value,
       inseam: $('#p_inseam', el).value, outseam: $('#p_outseam', el).value, footLen: $('#p_foot', el).value,
       insole: $('#p_insole', el).value.trim(), shoeSize: $('#p_shoe', el).value.trim(), footNote: $('#p_footNote', el).value.trim(),
+      always: $('#p_always', el).value.trim(),
       notes: $('#p_notes', el).value, styles: [...el.querySelectorAll('#p_sty .on')].map((b) => b.dataset.s),
     });
     await saveProfile();
