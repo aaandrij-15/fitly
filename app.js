@@ -9,6 +9,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => new Date().toLocaleDateString('sv-SE');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const main = () => $('main');
+const NOPHOTO = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#EFECE6"/><text x="50" y="54" font-size="10" font-family="sans-serif" text-anchor="middle" fill="#7A766F">немає фото</text></svg>');
+// Фото, яке зникло з сайту магазину, замінюємо заглушкою
+document.addEventListener('error', (e) => { const t = e.target; if (t.tagName === 'IMG' && t.src !== NOPHOTO) t.src = NOPHOTO; }, true);
 
 function toast(text) {
   const t = document.createElement('div');
@@ -199,7 +202,7 @@ async function renderOutfits(force = false) {
   box.innerHTML = `<div class="card">
       <div class="between"><b>Образ ${i + 1} з ${outs.length}</b><span class="sub">${esc(o?.style || '')}</span></div>
       <div style="font-weight:600;margin-top:6px">${esc(o?.title || '')}</div>
-      <div class="outfit">${imgs.map((it) => `<img src="${it.img}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div>
+      <div class="outfit">${imgs.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:10px">${esc(o?.why || '')}</div>
       ${o?.extras ? `<div class="sub" style="margin-top:6px">+ ${esc(o.extras)}</div>` : ''}
       <div class="dots">${outs.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
@@ -229,7 +232,7 @@ function viewWardrobe() {
     <button class="btn pri sm" id="add">+ Додати</button></div>
     <div class="chips" id="cats">${cats.map((c) => `<button class="chip ${c === state.filter ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}${c !== 'Усе' ? ` ${items.filter((i) => i.category === c).length}` : ''}</button>`).join('')}</div>
     ${items.length ? `<div class="grid">${shown.map((it) => `<button class="g" data-id="${it.id}">
-        ${it.inWash ? '<span class="badge">прання</span>' : ''}<img src="${it.img}" alt="" loading="lazy">
+        ${it.inWash ? '<span class="badge">прання</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
         <div class="cap">${esc(it.name)}${it.wears ? ` · ${it.wears}×` : ''}</div></button>`).join('')}</div>`
       : `<div class="card empty">Тут будуть твої речі на білому фоні, розкладені по розділах.<br>
         <button class="btn pri" id="add2">Сфотографувати річ</button></div>`}
@@ -264,7 +267,8 @@ function readForm(el, d) {
 
 function itemSheet(it) {
   if (!it) return;
-  const s = sheet(`<img class="preview" src="${it.img}" alt="">
+  const s = sheet(`<div id="phbox"><img class="preview" src="${esc(it.img || NOPHOTO)}" alt="" onerror="this.src='${NOPHOTO}'"></div>
+    <button class="btn sm full" style="margin-top:8px" id="newph">${I.clip} ${it.img ? 'Змінити фото' : 'Додати фото'}</button>
     <div class="h" style="font-size:19px">${esc(it.name)}</div>
     <div class="sub">${esc(it.category)} · вдягав ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
     <div class="card">
@@ -275,6 +279,26 @@ function itemSheet(it) {
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
+  $('#newph', s.el).onclick = async () => {
+    const [file] = await pickFiles();
+    if (!file) return;
+    const box = $('#phbox', s.el);
+    box.innerHTML = `<div class="preview" style="display:flex;align-items:center;justify-content:center">${loading('Вирізаю фон…')}</div>`;
+    let img;
+    try {
+      img = await cutoutOnWhite(file, (p) => { const l = $('.loading', box); if (l) l.lastChild.textContent = `Вирізаю фон… ${p}%`; });
+    } catch (e) {
+      console.warn(e);
+      img = await fileToJpeg(file, 900);
+      toast('Фон не вирізався — збережу фото як є');
+    }
+    it.img = img;
+    await saveItem(it);
+    box.innerHTML = `<img class="preview" src="${img}" alt="">`;
+    $('#newph', s.el).innerHTML = `${I.clip} Змінити фото`;
+    toast('Фото оновлено');
+    if (state.tab === 'wardrobe') viewWardrobe();
+  };
   $('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); };
   $('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 образи з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); };
   $('#save', s.el).onclick = async () => { await saveItem(readForm(s.el, it)); s.close(); render(); };
@@ -434,7 +458,7 @@ function shopResult(r) {
     ${(r.cheaper || []).length ? `<div class="card"><b>Дешевше в інтернеті</b><div class="list" style="margin-top:6px">${r.cheaper.map((c) =>
       `<a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.store)} — <b>${esc(c.price)}</b> →</a>`).join('')}</div></div>` : ''}
     ${(r.outfits || []).map((o) => `<div class="card"><b>${esc(o.title)}</b>
-      <div class="outfit">${(o.item_ids || []).map(itemById).filter(Boolean).map((it) => `<img src="${it.img}" alt="${esc(it.name)}">`).join('')}</div>
+      <div class="outfit">${(o.item_ids || []).map(itemById).filter(Boolean).map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:8px">${esc(o.why)}</div></div>`).join('')}`;
 }
 
