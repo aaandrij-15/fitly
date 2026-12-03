@@ -146,7 +146,7 @@ async function viewToday() {
     <div class="row sub">Пішки на вулиці: <input id="walk" type="number" min="0" max="120" value="${p.walkMin}" style="width:70px;padding:6px 8px"> хв</div>
     <div id="chal"></div>
     <div id="outfits"></div>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="goDiary">Щоденник образів</button><button class="btn" id="goTrip">Зібрати валізу</button></div>`;
+    <div class="btns" style="margin-top:14px"><button class="btn" id="goDiary">Щоденник outfits</button><button class="btn" id="goTrip">Зібрати валізу</button></div>`;
   $('#goDiary').onclick = diarySheet;
   kv.get('challenge').then((c) => {
     if (!c || c.until < today() || !$('#chal')) return;
@@ -188,33 +188,33 @@ async function viewToday() {
   renderOutfits();
 }
 
-// ---------- Обраний образ: показ і зміни ----------
+// ---------- Обраний outfit: показ і зміни ----------
 function renderChosen(box, chosen, off, forDate) {
   const items = chosen.ids.map(itemById).filter(Boolean);
   box.innerHTML = `<div class="card">
-      <div class="between"><b>${off ? 'Твій образ на завтра' : 'Твій образ на сьогодні'}</b><span class="sub">${esc(chosen.dayType || '')}</span></div>
+      <div class="between"><b>${off ? 'Твій outfit на завтра' : 'Твій outfit на сьогодні'}</b><span class="sub">${esc(chosen.dayType || '')}</span></div>
       ${chosen.title ? `<div style="font-weight:600;margin-top:6px">${esc(chosen.title)}</div>` : ''}
       <div class="outfit">${items.map((it) => `<button data-open="${it.id}" style="text-align:left"><img src="${it.img || NOPHOTO}" alt=""><div class="sub" style="font-size:11px;margin-top:3px">${esc(it.name)}</div></button>`).join('')}</div>
       <div id="lookBox"></div>
-      <div class="btns"><button class="btn" id="editChosen">Змінити образ</button><button class="btn" id="askChosen">Спитати Макса</button></div>
-      <button class="btn sm full" style="margin-top:8px;border:0" id="moreSugg">Інші образи від Макса →</button></div>`;
+      <div class="btns"><button class="btn" id="editChosen">Змінити outfit</button><button class="btn" id="askChosen">Спитати Макса</button></div>
+      <button class="btn sm full" style="margin-top:8px;border:0" id="moreSugg">Інші outfits від Макса →</button></div>`;
   box.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => itemSheet(itemById(b.dataset.open))));
   $('#editChosen').onclick = () => editChosen(chosen, off);
-  $('#askChosen').onclick = () => openChatWith(`Глянь мій обраний образ на ${off ? 'завтра' : 'сьогодні'}. Чи буде мені комфортно по погоді, чи все пасує одне до одного, що б ти додав чи змінив (аксесуари, парфум, чохол)?`);
+  $('#askChosen').onclick = () => openChatWith(`Глянь мій обраний outfit на ${off ? 'завтра' : 'сьогодні'}. Чи буде мені комфортно по погоді, чи все пасує одне до одного, що б ти додав чи змінив (аксесуари, парфум, чохол)?`);
   $('#moreSugg').onclick = () => { state.showSugg = true; renderOutfits(); };
   showLook(`look_chosen_${forDate}_${chosen.ids.join('_')}`, items, false);
 }
 
 function editChosen(chosen, off) {
   let ids = [...chosen.ids];
-  const s = sheet(`<div class="h" style="margin-top:0">Змінити образ</div><div class="sub">Прибери, заміни або додай речі з гардероба</div><div id="ed"></div>
+  const s = sheet(`<div class="h" style="margin-top:0">Змінити outfit</div><div class="sub">Прибери, заміни або додай речі з гардероба</div><div id="ed"></div>
     <div class="btns"><button class="btn" id="edAdd">+ Додати річ</button><button class="btn pri" id="edSave">Зберегти</button></div>`);
   const draw = () => {
     $('#ed', s.el).innerHTML = ids.map(itemById).filter(Boolean).map((it) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line);gap:10px">
       <img src="${it.img || NOPHOTO}" alt="" style="width:52px;height:52px;object-fit:contain;background:#fff;border-radius:10px;flex:none">
       <div style="flex:1;min-width:0"><div style="font-size:14px">${esc(it.name)}</div><div class="sub" style="font-size:12px">${esc(it.category)}</div></div>
       <button class="btn sm" data-swap="${it.id}">Замінити</button><button class="btn sm" data-rm="${it.id}" aria-label="Прибрати">✕</button></div>`).join('')
-      || '<div class="sub" style="padding:12px 0">Образ порожній — додай речі</div>';
+      || '<div class="sub" style="padding:12px 0">Outfit порожній — додай речі</div>';
     s.el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { ids = ids.filter((x) => x !== b.dataset.rm); draw(); }));
     s.el.querySelectorAll('[data-swap]').forEach((b) => (b.onclick = () => pickItem(itemById(b.dataset.swap).category, ids, (nid) => { ids = ids.map((x) => (x === b.dataset.swap ? nid : x)); draw(); })));
   };
@@ -226,8 +226,8 @@ function editChosen(chosen, off) {
       for (const id of chosen.ids) if (!ids.includes(id)) { const it = itemById(id); if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) }); }
       for (const id of ids) if (!chosen.ids.includes(id)) { const it = itemById(id); if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() }); }
     }
-    await db.put('diary', { ...chosen, ids, title: chosen.title ? chosen.title.replace(/ \(змінено\)$/, '') + ' (змінено)' : 'Мій образ' });
-    s.close(); toast('Образ оновлено — Макс бачить зміни'); renderOutfits();
+    await db.put('diary', { ...chosen, ids, title: chosen.title ? chosen.title.replace(/ \(змінено\)$/, '') + ' (змінено)' : 'Мій outfit' });
+    s.close(); toast('Outfit оновлено — Макс бачить зміни'); renderOutfits();
   };
 }
 
@@ -240,7 +240,7 @@ function pickItem(category, exclude, onPick) {
   s.el.querySelectorAll('[data-pick]').forEach((b) => (b.onclick = () => { s.close(); onPick(b.dataset.pick); }));
 }
 
-// Стрілки ← → на клавіатурі перемикають образи на екрані «Сьогодні»
+// Стрілки ← → на клавіатурі перемикають outfits на екрані «Сьогодні»
 let outfitKeys = null;
 const fromMorning = new URLSearchParams(location.search).get('morning') === '1';
 document.addEventListener('keydown', (e) => {
@@ -254,7 +254,7 @@ async function renderOutfits(force = false) {
   const box = $('#outfits');
   if (!box) return;
   if (!state.items.length) {
-    box.innerHTML = `<div class="card empty">Гардероб поки порожній.<br>Сфотографуй кілька своїх речей, і Макс почне складати образи.<br>
+    box.innerHTML = `<div class="card empty">Гардероб поки порожній.<br>Сфотографуй кілька своїх речей, і Макс почне складати outfits.<br>
       <button class="btn pri" id="goadd">+ Додати першу річ</button></div>`;
     $('#goadd').onclick = () => addItemFlow();
     return;
@@ -262,7 +262,7 @@ async function renderOutfits(force = false) {
   const off = state.dayOff;
   const forDate = dayDate(off);
   const key = `outfits_${forDate}_${state.dayType}`;
-  // Якщо образ на цей день уже обрано — показуємо його (пропозиції Макса — по кнопці)
+  // Якщо outfit на цей день уже обрано — показуємо його (пропозиції Макса — по кнопці)
   let chosen = await db.get('diary', forDate);
   if (chosen?.planned && off === 0) {
     for (const id of chosen.ids) { const it = itemById(id); if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() }); }
@@ -272,11 +272,11 @@ async function renderOutfits(force = false) {
   if (chosen && !state.showSugg && !force) return renderChosen(box, chosen, off, forDate);
   let data = force ? null : await kv.get(key);
   if (!data) {
-    box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen2">← Мій обраний образ</button>' : ''}<div class="card"><button class="btn pri full" id="gen">Підібрати 3 образи</button>
+    box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen2">← Мій обраний outfit</button>' : ''}<div class="card"><button class="btn pri full" id="gen">Підібрати 3 outfits</button>
       <div class="sub" style="margin-top:8px;text-align:center">Макс врахує погоду, тип дня й те, що тобі завжди жарко</div></div>`;
     $('#backChosen2') && ($('#backChosen2').onclick = () => { state.showSugg = false; renderOutfits(); });
     $('#gen').onclick = async () => {
-      box.innerHTML = `<div class="card">${loading('Макс складає образи…')}</div>`;
+      box.innerHTML = `<div class="card">${loading('Макс складає outfits…')}</div>`;
       try {
         const diary = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
         const recent = diary.map((d) => `${d.date}: ${d.ids.map((id) => itemById(id)?.name).filter(Boolean).join(', ')}`).join('; ');
@@ -302,15 +302,15 @@ async function renderOutfits(force = false) {
   const o = outs[i];
   const imgs = (o?.item_ids || []).map(itemById).filter(Boolean);
   let worn = await db.get('diary', forDate);
-  // Образ, обраний учора «на завтра», настав сьогодні — рахуємо носіння
+  // Outfit, обраний учора «на завтра», настав сьогодні — рахуємо носіння
   if (worn?.planned && off === 0) {
     for (const id of worn.ids) { const it = itemById(id); if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() }); }
     worn = { ...worn, planned: false };
     await db.put('diary', worn);
   }
   const sameAsWorn = worn && worn.ids.join() === imgs.map((x) => x.id).join();
-  box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen">← Мій обраний образ</button>' : ''}<div class="card" id="outCard" style="touch-action:pan-y">
-      <div class="between"><b>Образ ${i + 1} з ${outs.length}</b><span class="sub">${esc(o?.style || '')}</span></div>
+  box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen">← Мій обраний outfit</button>' : ''}<div class="card" id="outCard" style="touch-action:pan-y">
+      <div class="between"><b>Outfit ${i + 1} з ${outs.length}</b><span class="sub">${esc(o?.style || '')}</span></div>
       <div style="font-weight:600;margin-top:6px">${esc(o?.title || '')}</div>
       <div class="outfit">${imgs.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:10px">${esc(o?.why || '')}</div>
@@ -321,7 +321,7 @@ async function renderOutfits(force = false) {
         <div class="dots" style="margin:0">${outs.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
         <button class="btn sm" id="nextO" aria-label="Наступний" style="padding:4px 12px">›</button></div>
       <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">${sameAsWorn ? (off ? '✓ Обрано на завтра' : '✓ Вдягнуто сьогодні') : worn ? 'Поміняти на цей' : (off ? 'Обираю на завтра' : 'Вдягаю')}</button></div>
-      ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">${off ? 'На завтра обрано' : 'Сьогодні в щоденнику'}: «${esc(worn.title || 'інший образ')}»</div>` : ''}
+      ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">${off ? 'На завтра обрано' : 'Сьогодні в щоденнику'}: «${esc(worn.title || 'інший outfit')}»</div>` : ''}
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Підібрати заново</button>
     </div>
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
@@ -347,7 +347,7 @@ async function renderOutfits(force = false) {
   $('#regen').onclick = () => renderOutfits(true);
   $('#backChosen') && ($('#backChosen').onclick = () => { state.showSugg = false; renderOutfits(); });
   $('#wear').onclick = async () => {
-    if (sameAsWorn) return toast(off ? 'Цей образ уже обрано на завтра' : 'Цей образ уже записаний на сьогодні');
+    if (sameAsWorn) return toast(off ? 'Цей outfit уже обрано на завтра' : 'Цей outfit уже записаний на сьогодні');
     const newIds = imgs.map((x) => x.id);
     // На завтра — лише план (носіння порахуємо, коли день настане); на сьогодні — одразу рахуємо
     const counted = worn && !worn.planned;
@@ -361,23 +361,23 @@ async function renderOutfits(force = false) {
       await saveItem({ ...itemById(it.id), wears: (itemById(it.id).wears || 0) + 1, lastWorn: today() });
     }
     await db.put('diary', { ...(worn || {}), date: forDate, ids: newIds, title: o.title, dayType: state.dayType, planned: !!off });
-    toast(off ? (worn ? 'Поміняв образ на завтра' : 'Образ на завтра обрано — Макс його бачить') : worn ? 'Поміняв образ у щоденнику' : 'Записав у щоденник. Гарного дня!');
+    toast(off ? (worn ? 'Поміняв outfit на завтра' : 'Outfit на завтра обрано — Макс його бачить') : worn ? 'Поміняв outfit у щоденнику' : 'Записав у щоденник. Гарного дня!');
     state.showSugg = false;
     renderOutfits();
   };
 
 }
 
-// ---------- Щоденник образів ----------
+// ---------- Щоденник outfits ----------
 async function diarySheet() {
-  const s = sheet('<div class="h" style="margin-top:0">Щоденник образів</div><div id="dy"></div>');
+  const s = sheet('<div class="h" style="margin-top:0">Щоденник outfits</div><div id="dy"></div>');
   const draw = async () => {
     const list = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1));
     const counts = {};
     list.forEach((d) => d.ids.forEach((id) => (counts[id] = (counts[id] || 0) + 1)));
     const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => [itemById(id), n]).filter(([x]) => x);
     $('#dy', s.el).innerHTML = !list.length
-      ? '<div class="empty">Тут з\'являтимуться образи, які ти вдягав. На екрані «Сьогодні» натисни «Вдягаю» — і день запишеться.</div>'
+      ? '<div class="empty">Тут з\'являтимуться outfits, які ти вдягав. На екрані «Сьогодні» натисни «Вдягаю» — і день запишеться.</div>'
       : `${top.length ? `<div class="card"><b>Найчастіше носиш</b><div class="outfit">${top.map(([x, n]) => `<div><img src="${x.img || NOPHOTO}" alt=""><div class="sub" style="font-size:11px">${esc(x.name)} · ${n}×</div></div>`).join('')}</div></div>` : ''}
         ${list.map((d) => `<div class="card"><div class="between"><b>${esc(new Date(d.date).toLocaleDateString('uk-UA', { weekday: 'short', day: 'numeric', month: 'long' }))}</b><span class="sub">${esc(d.dayType || '')}</span></div>
           <div class="sub" style="margin-top:2px">${esc(d.title || '')}</div>
@@ -457,7 +457,7 @@ function showTrip(t, idx, box) {
   box.scrollIntoView({ behavior: 'smooth' });
 }
 
-// ---------- Образ на мені (примірка всього образу) ----------
+// ---------- Outfit на мені (примірка всього outfit) ----------
 const TOP_ORDER = ['Куртки і пальта', 'Светри і худі', 'Сорочки', 'Футболки', 'Термобілизна'];
 function lookParts(items) {
   const top = TOP_ORDER.map((c) => items.find((x) => x.category === c)).find(Boolean)
@@ -479,7 +479,7 @@ async function showLook(cacheKey, items, auto) {
     return;
   }
   if (!top && !bottom) return;
-  box.innerHTML = `<button class="btn full" style="margin-top:10px" id="lookGo">Показати цей образ на мені</button>`;
+  box.innerHTML = `<button class="btn full" style="margin-top:10px" id="lookGo">Показати цей outfit на мені</button>`;
   const run = async () => {
     if (lookBusy) return;
     let me = person;
@@ -544,7 +544,7 @@ function viewWardrobe() {
   m.querySelectorAll('.g').forEach((b) => (b.onclick = () => itemSheet(itemById(b.dataset.id))));
   $('#audit') && ($('#audit').onclick = () => {
     const stale = state.items.filter((i) => !i.lastWorn || (Date.now() - new Date(i.lastWorn)) / 864e5 > 60).map((i) => i.name);
-    openChatWith(`Зроби ревізію мого гардероба: чого бракує (які 3-5 речей дадуть найбільше нових образів), що варто продати/віддати, що прибрати чи дістати під цей сезон. Давно не вдягав (60+ днів або ніколи): ${stale.join(', ') || 'нема'}.`);
+    openChatWith(`Зроби ревізію мого гардероба: чого бракує (які 3-5 речей дадуть найбільше нових outfits), що варто продати/віддати, що прибрати чи дістати під цей сезон. Давно не вдягав (60+ днів або ніколи): ${stale.join(', ') || 'нема'}.`);
   });
 }
 
@@ -755,7 +755,7 @@ function itemSheet(it) {
     <button class="btn full" style="margin-top:10px" id="howStore">${it.storageGuide ? 'Як зберігати — поради Макса' : 'Як зберігати — запитати Макса'}</button>
     <button class="btn sm full" style="margin-top:8px" id="chkStore">${I.cam} Чи правильно я зберігаю? (фото/відео)</button>
     ${it.storageCheck ? `<div class="sub" style="margin-top:6px;text-align:center">Остання перевірка ${esc(it.storageCheck.date)}: <b>${esc(it.storageCheck.verdict)}</b></div>` : ''}
-    <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
+    <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Outfits з нею</button></div>
     ${kindOf(it.category) === 'clothes' ? `<button class="btn pri full" style="margin-top:8px" id="tryMe">Приміряти на мені</button>` : ''}
     ${(it.tryons || []).length ? `<div class="sub" style="margin-top:8px">Примірки:</div><div class="thumbs">${it.tryons.map((p) => `<img src="${p}" alt="" data-big="1">`).join('')}</div>` : ''}
     ${setBlock(it)}
@@ -814,7 +814,7 @@ function itemSheet(it) {
   $('#toSet', s.el).onclick = () => { s.close(); pickSetItems(it); };
   $('#leaveSet', s.el) && ($('#leaveSet', s.el).onclick = async () => { await leaveSet(it); s.close(); itemSheet(itemById(it.id)); render(); });
   $('#tryMe', s.el) && ($('#tryMe', s.el).onclick = () => tryOnFlow(it.img, it.name, it.id));
-  $('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 образи з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); };
+  $('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 outfits з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); };
   $('#save', s.el).onclick = async () => { await saveItem(readForm(s.el, it)); s.close(); render(); };
   $('#del', s.el).onclick = async () => {
     if (!confirm(`Видалити «${it.name}» з гардероба?`)) return;
@@ -1028,7 +1028,7 @@ function cameraMenu() {
     <div class="btns" style="flex-direction:column">
       <button class="btn pri full" data-c="shop">Річ у магазині — оцінити</button>
       <button class="btn full" data-c="add">Свою річ — у гардероб</button>
-      <button class="btn full" data-c="look">Себе в образі — оцінити</button></div>`);
+      <button class="btn full" data-c="look">Себе в outfit — оцінити</button></div>`);
   s.el.onclick = async (e) => {
     const b = e.target.closest('[data-c]');
     if (!b) return;
@@ -1039,7 +1039,7 @@ function cameraMenu() {
     if (!f) return;
     const img = await fileToJpeg(f, 1280);
     state.tab = 'chat'; render();
-    sendChat('Оціни мій образ на фото: як сидить, що покращити, чого не вистачає. Дай бал 1-10.', [img]);
+    sendChat('Оціни мій outfit на фото: як сидить, що покращити, чого не вистачає. Дай бал 1-10.', [img]);
   };
 }
 
@@ -1259,9 +1259,9 @@ function pickerSheet(kind) {
 const QUICK = [
   ['Тренди сезону', 'Які чоловічі тренди цього сезону (пошукай в інтернеті свіжі)? Обери 3-5, які пасують саме мені, і скажи, як вписати їх у мій гардероб — що вже маю, а що варто докупити недорого.'],
   ['Підібрати подарунок', 'Допоможи підібрати подарунок (одяг, аксесуар або парфум) для іншої людини. Спершу постав мені 3-4 короткі питання: кому, привід, бюджет, розмір/стиль людини.'],
-  ['Челендж тижня', 'Запропонуй мені стильний челендж на тиждень, щоб вийти із зони комфорту, але з моїм гардеробом (напр. «тиждень без чорного», «щодня один аксесуар»). Почни відповідь рядком «ЧЕЛЕНДЖ: <назва одним реченням>», далі коротко правила й ідеї образів на 2-3 дні.', () => saveChallengeFromChat()],
+  ['Челендж тижня', 'Запропонуй мені стильний челендж на тиждень, щоб вийти із зони комфорту, але з моїм гардеробом (напр. «тиждень без чорного», «щодня один аксесуар»). Почни відповідь рядком «ЧЕЛЕНДЖ: <назва одним реченням>», далі коротко правила й ідеї outfits на 2-3 дні.', () => saveChallengeFromChat()],
   ['Як гарно вийти на фото', 'Дай поради, як мені гарно виглядати на фото (Instagram, на вулиці, у приміщенні): що вдягнути з мого гардероба, які кольори працюють у кадрі, пози з моїм зростом, світло.'],
-  ['Ревізія гардероба', 'Зроби ревізію мого гардероба: чого бракує (3-5 речей, які дадуть найбільше нових образів), що прибрати чи продати, що дістати під цей сезон.'],
+  ['Ревізія гардероба', 'Зроби ревізію мого гардероба: чого бракує (3-5 речей, які дадуть найбільше нових outfits), що прибрати чи продати, що дістати під цей сезон.'],
 ];
 
 async function saveChallengeFromChat() {
@@ -1271,7 +1271,7 @@ async function saveChallengeFromChat() {
   if (!m) return;
   const until = new Date(Date.now() + 7 * 864e5).toLocaleDateString('sv-SE');
   await kv.set('challenge', { text: m[1].trim(), until });
-  toast('Челендж збережено — Макс враховуватиме його в образах тиждень');
+  toast('Челендж збережено — Макс враховуватиме його в outfits тиждень');
 }
 
 // ---------- СТИЛІСТ (чат) ----------
@@ -1377,7 +1377,7 @@ async function openChatWith(text) {
   setTimeout(() => sendChat(text, []), 50);
 }
 
-// Що Макс має знати «зараз»: дата, погода сьогодні/завтра, обрані образи, що носив останнім часом
+// Що Макс має знати «зараз»: дата, погода сьогодні/завтра, обрані outfits, що носив останнім часом
 async function chatContext() {
   const lines = [];
   const names = (ids) => ids.map(itemById).filter(Boolean).map((x) => `${x.name} (id ${x.id})`).join(', ');
@@ -1390,13 +1390,13 @@ async function chatContext() {
   const diary = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1));
   const t = diary.find((d) => d.date === dayDate(0));
   const tm = diary.find((d) => d.date === dayDate(1));
-  lines.push(t ? `Обраний образ на сьогодні («${t.title || ''}», ${t.dayType || ''}): ${names(t.ids)}.` : 'На сьогодні образ ще не обрано.');
-  lines.push(tm ? `Обраний образ на ЗАВТРА («${tm.title || ''}», ${tm.dayType || ''}): ${names(tm.ids)}.` : 'На завтра образ ще не обрано (його обирають на екрані «Сьогодні» → «Завтра»).');
+  lines.push(t ? `Обраний outfit на сьогодні («${t.title || ''}», ${t.dayType || ''}): ${names(t.ids)}.` : 'На сьогодні outfit ще не обрано.');
+  lines.push(tm ? `Обраний outfit на ЗАВТРА («${tm.title || ''}», ${tm.dayType || ''}): ${names(tm.ids)}.` : 'На завтра outfit ще не обрано (його обирають на екрані «Сьогодні» → «Завтра»).');
   const past = diary.filter((d) => d.date < dayDate(0)).slice(0, 7);
   if (past.length) lines.push('Що носив останні дні: ' + past.map((d) => `${d.date}: ${names(d.ids)}`).join('; ') + '.');
   for (const off of [0, 1]) {
     const sug = await kv.get(`outfits_${dayDate(off)}_${state.dayType}`);
-    if (sug?.outfits?.length) lines.push(`Запропоновані тобою образи на ${off ? 'завтра' : 'сьогодні'} (${state.dayType}): ` + sug.outfits.map((o, i) => `${i + 1}) «${o.title}»: ${names(o.item_ids || [])}`).join('; ') + '.');
+    if (sug?.outfits?.length) lines.push(`Запропоновані тобою outfits на ${off ? 'завтра' : 'сьогодні'} (${state.dayType}): ` + sug.outfits.map((o, i) => `${i + 1}) «${o.title}»: ${names(o.item_ids || [])}`).join('; ') + '.');
   }
   return lines.join('\n');
 }
@@ -1452,7 +1452,7 @@ async function swipeSheet() {
   if (state.items.length < 4) return toast('Додай у гардероб хоча б 4 речі');
   const s = sheet('<div class="h" style="margin-top:0">Подобається чи ні?</div><div class="sub">Свайпни вправо — подобається, вліво — ні</div><div id="sw"></div>');
   const box = $('#sw', s.el);
-  box.innerHTML = loading('Макс складає образи з твого гардероба…');
+  box.innerHTML = loading('Макс складає outfits з твого гардероба…');
   let cards;
   try { cards = (await ai.swipeDeck({ profile: state.profile, items: state.items })).cards.filter((c) => c.item_ids.some(itemById)); }
   catch (e) { box.innerHTML = errBox(e); return; }
@@ -1663,7 +1663,7 @@ function openProfile() {
       <button class="btn sm full" style="margin-top:8px" id="tryPhBtn">${I.cam} Моє фото для примірки</button>
       <label class="f">Токен Hugging Face (необов'язково — більше примірок на день)</label>
       <input id="hfTok" type="password" placeholder="hf_…" value="${esc(getHfToken())}"></div>
-    <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни образів, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
+    <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни outfits, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
       <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
       <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button></div>
@@ -1673,7 +1673,7 @@ function openProfile() {
       <div class="btns"><button class="btn sm" id="anBody">Фігура</button><button class="btn sm" id="anFace">Обличчя й зачіска</button></div>
       ${p.bodyAnalysis || p.faceAnalysis ? `<div class="btns">${p.bodyAnalysis ? '<button class="btn sm" id="seeBody">Мій аналіз фігури</button>' : ''}${p.faceAnalysis ? '<button class="btn sm" id="seeFace">Мій аналіз обличчя</button>' : ''}</div>` : ''}</div>
     <div class="card"><b>Ранкове сповіщення о 7:00</b>
-      <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати образи». Працює, коли FITLY додана на екран «Додому».</div>
+      <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати outfits». Працює, коли FITLY додана на екран «Додому».</div>
       <button class="btn full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div></div>
     <label class="f">Тема</label><div class="seg" id="theme">${[['auto', 'Як у телефоні'], ['light', 'Світла'], ['dark', 'Темна']].map(([k, n]) => `<button data-t="${k}" class="${p.theme === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="btns"><button class="btn" id="exp">Резервна копія</button><button class="btn" id="imp">Відновити</button></div>

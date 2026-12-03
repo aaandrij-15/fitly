@@ -27,7 +27,7 @@ weather = (f"{round(w['temperature_2m_min'][0])}…{round(w['temperature_2m_max'
            f"{CODES.get(w['weather_code'][0], '')}, опади {w['precipitation_probability_max'][0]}%")
 
 payload = json.dumps({"title": "Доброго ранку! Що вдягнути сьогодні?",
-                      "body": f"Львів: {weather}. Макс уже готовий підібрати 3 образи.",
+                      "body": f"Львів: {weather}. Макс уже готовий підібрати 3 outfits.",
                       "url": "./?morning=1"}, ensure_ascii=False)
 ok = 0
 for s in subs:
