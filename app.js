@@ -8,8 +8,11 @@ import * as ai from './ai.js';
 // ---------- Дрібниці ----------
 const $ = (s, el = document) => el.querySelector(s);
 const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-const today = () => new Date().toLocaleDateString('sv-SE');
-const dayDate = (off = 0) => new Date(Date.now() + off * 864e5).toLocaleDateString('sv-SE');
+// «День» у програмі починається о 4:00 ранку: о 1-й ночі ще триває вчорашній день (і вчорашній outfit)
+const DAY_SHIFT = 4 * 3600e3;
+const lateNight = () => new Date().getHours() < 4;
+const dayDate = (off = 0) => new Date(Date.now() - DAY_SHIFT + off * 864e5).toLocaleDateString('sv-SE');
+const today = () => dayDate(0);
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const main = () => $('main');
 // Обличчя Макса: стандартне або своє з профілю
@@ -138,7 +141,7 @@ async function viewToday() {
   const m = main();
   const p = state.profile;
   const off = state.dayOff;
-  const date = new Date(Date.now() + off * 864e5).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
+  const date = new Date(Date.now() - DAY_SHIFT + off * 864e5).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
   m.innerHTML = `${header(`Привіт, ${p.name || ''}`, esc(date))}
     <div class="seg" id="dayOff" style="margin-top:10px"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
     <div class="card" id="wx">${loading('Дивлюсь погоду…')}</div>
@@ -175,7 +178,7 @@ async function viewToday() {
       state.weather = await getWeather(state.place);
     }
     const w = state.weather;
-    $('#wx').innerHTML = off === 0
+    $('#wx').innerHTML = (off === 0 || lateNight())
       ? `<div class="between"><div><div class="big">${w.now.temp}°</div>
       <div class="sub">${esc(state.place.name)} · відчувається ${w.now.feels}° · ${esc(w.now.text)}</div></div>
       <div class="sub" style="text-align:right">${w.today.min}°…${w.today.max}°<br>вітер ${w.now.wind} м/с<br>опади ${w.today.rain}%</div></div>`
@@ -284,7 +287,7 @@ async function renderOutfits(force = false) {
         data = await ai.dailyOutfits({
           challenge: chal && chal.until >= today() ? chal.text : '',
           profile: state.profile, items: state.items,
-          weather: state.weather ? (off ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
+          weather: state.weather ? (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
           dayType: (off ? 'ЗАВТРА — ' : '') + state.dayType, walkMin: state.profile.walkMin, recent,
         });
         await kv.set(key, data);
@@ -1381,7 +1384,7 @@ async function openChatWith(text) {
 async function chatContext() {
   const lines = [];
   const names = (ids) => ids.map(itemById).filter(Boolean).map((x) => `${x.name} (id ${x.id})`).join(', ');
-  lines.push(`Сьогодні ${new Date().toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })}.`);
+  lines.push(`Сьогодні ${new Date(Date.now() - DAY_SHIFT).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' })}${lateNight() ? ' (зараз ніч, після 00:00 — «завтра» означає день, що настає)' : ''}.`);
   try {
     if (!state.weather) { state.place = await geocode(state.profile.city || 'Львів'); state.weather = await getWeather(state.place); }
     lines.push('Погода сьогодні: ' + weatherSummary(state.weather, state.place));
