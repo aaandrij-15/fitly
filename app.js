@@ -252,6 +252,7 @@ function viewWardrobe() {
 const SEASONS = ['Зима', 'Весна', 'Літо', 'Осінь'];
 const INSULATION = ['Без утеплення', 'На байці / флісі', 'Утеплена (синтепон, пух)', 'На хутрі'];
 const DENSITY = ['Тонка, легка (може просвічувати)', 'Середня', 'Щільна, груба'];
+const LENGTHS = ['Коротка / укорочена', 'Середня (звичайна)', 'Довга / подовжена'];
 const WARMTH = { 1: 'дуже легка', 2: 'легка', 3: 'середня', 4: 'тепла', 5: 'дуже тепла' };
 // Старі речі мали один «сезон» — переводимо в список
 function seasonsOf(d) {
@@ -274,7 +275,8 @@ function itemForm(d) {
     <div class="row"><div style="flex:1"><label class="f">Утеплення</label><select id="f_ins">${INSULATION.map((x) => `<option ${x === (d.insulation || INSULATION[0]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
       <div style="flex:1"><label class="f">Тканина за щільністю</label><select id="f_den">${DENSITY.map((x) => `<option ${x === (d.density || DENSITY[1]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
     <div class="row"><div style="flex:1"><label class="f">Наскільки тепла</label><select id="f_warm">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === +(d.warmth || 3) ? 'selected' : ''}>${n} — ${WARMTH[n]}</option>`).join('')}</select></div>
-      <div style="flex:1"><label class="f">Посадка</label><select id="f_fit">${['oversize', 'звичайна', 'приталена/обтягуюча'].map((s) => `<option ${s === d.fit ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
+      <div style="flex:1"><label class="f">Довжина</label><select id="f_len">${LENGTHS.map((x) => `<option ${x === (d.length || LENGTHS[1]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
+    <div class="row"><div style="flex:1"><label class="f">Посадка</label><select id="f_fit">${['oversize', 'звичайна', 'приталена/обтягуюча'].map((s) => `<option ${s === d.fit ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
     <div class="row"><div style="flex:1"><label class="f">Бренд</label><input id="f_brand" value="${esc(d.brand || '')}"></div>
       <div style="flex:1"><label class="f">Розмір</label><input id="f_size" value="${esc(d.size || '')}"></div>
       <div style="flex:1"><label class="f">Ціна</label><input id="f_price" value="${esc(d.price || '')}"></div></div>`;
@@ -282,7 +284,7 @@ function itemForm(d) {
 function readForm(el, d) {
   return { ...d, name: $('#f_name', el).value.trim() || 'Річ', category: $('#f_cat', el).value, color: $('#f_color', el).value,
     material: $('#f_mat', el).value, fit: $('#f_fit', el).value, ...readSeasons(el),
-    insulation: $('#f_ins', el).value, density: $('#f_den', el).value, warmth: +$('#f_warm', el).value,
+    insulation: $('#f_ins', el).value, density: $('#f_den', el).value, warmth: +$('#f_warm', el).value, length: $('#f_len', el).value,
     brand: $('#f_brand', el).value, size: $('#f_size', el).value, price: $('#f_price', el).value };
 }
 
@@ -388,6 +390,7 @@ function itemSheet(it) {
         : `<div class="line"><span>Коли носити</span><b>${esc(seasonsOf(it).join(', ') || '—')}</b></div>
            ${it.insulation && it.insulation !== INSULATION[0] ? `<div class="line"><span>Утеплення</span><b>${esc(it.insulation)}</b></div>` : ''}
            ${it.density ? `<div class="line"><span>Тканина</span><b>${esc(it.density)}</b></div>` : ''}
+           ${it.length ? `<div class="line"><span>Довжина · посадка</span><b>${esc(it.length)} · ${esc(it.fit || '—')}</b></div>` : ''}
            <div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
     </div>
     <button class="btn full" style="margin-top:10px" id="howStore">${it.storageGuide ? 'Як зберігати — поради Макса' : 'Як зберігати — запитати Макса'}</button>
