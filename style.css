@@ -102,3 +102,4 @@ html,body{overflow-x:hidden;max-width:100vw}.composer,.tabbar{box-sizing:border-
 .badge.set{background:var(--accent);color:var(--accent-ink);right:auto;left:6px}
 .g.picked{outline:3px solid var(--ink);outline-offset:-3px}
 .outfit button{background:none;border:0;padding:0}
+.thumbs img.main{outline:3px solid var(--ink);outline-offset:-3px}

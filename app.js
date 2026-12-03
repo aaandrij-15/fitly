@@ -286,11 +286,35 @@ function readForm(el, d) {
     brand: $('#f_brand', el).value, size: $('#f_size', el).value, price: $('#f_price', el).value };
 }
 
+// Усі фото речі (головне + додаткові + фото з сайту), без повторів
+function gallery(it) {
+  return [...new Set([it.img, ...(it.photos || []), it.siteImg].filter(Boolean))];
+}
+
+function photoSheet(it, p, parent) {
+  const isMain = p === it.img;
+  const s = sheet(`<img class="preview" src="${esc(p)}" alt="">
+    <div class="btns">${isMain ? '<div class="sub" style="flex:1;text-align:center;padding:10px">Це головне фото</div>'
+      : '<button class="btn danger" id="phDel">Видалити</button><button class="btn pri" id="phMain">Зробити головним</button>'}</div>`);
+  $('#phMain', s.el) && ($('#phMain', s.el).onclick = async () => {
+    await saveItem({ ...it, img: p, photos: gallery(it) });
+    s.close(); parent.close(); render(); itemSheet(itemById(it.id)); toast('Головне фото змінено');
+  });
+  $('#phDel', s.el) && ($('#phDel', s.el).onclick = async () => {
+    await saveItem({ ...it, photos: gallery(it).filter((x) => x !== p), siteImg: it.siteImg === p ? '' : it.siteImg });
+    s.close(); parent.close(); itemSheet(itemById(it.id));
+  });
+}
+
 function itemSheet(it) {
   if (!it) return;
   const s = sheet(`<div id="phbox"><img class="preview" src="${esc(it.img || NOPHOTO)}" alt="" onerror="this.src='${NOPHOTO}'"></div>
-    <button class="btn sm full" style="margin-top:8px" id="newph">${I.clip} ${it.img ? 'Змінити фото' : 'Додати фото'}</button>
-    ${(it.labels?.length || it.siteImg) ? `<div class="thumbs">${[it.siteImg, ...(it.labels || [])].filter(Boolean).map((p) => `<img src="${esc(p)}" alt="" data-big="1">`).join('')}</div>` : ''}
+    ${gallery(it).length > 1 ? `<div class="sub" style="margin-top:8px">Фото речі — тапни, щоб зробити головним:</div>
+      <div class="thumbs">${gallery(it).map((p, i) => `<img src="${esc(p)}" alt="" data-ph="${i}" class="${p === it.img ? 'main' : ''}">`).join('')}</div>` : ''}
+    <div class="btns" style="margin-top:8px"><button class="btn sm" id="newph">${I.clip} ${it.img ? 'Змінити' : 'Додати фото'}</button>
+      <button class="btn sm" id="morph">+ Ще фото</button>
+      ${it.url ? '<button class="btn sm" id="sitePh">Фото з сайту</button>' : ''}</div>
+    ${it.labels?.length ? `<div class="sub" style="margin-top:8px">Бірка:</div><div class="thumbs">${it.labels.map((p) => `<img src="${esc(p)}" alt="" data-big="1">`).join('')}</div>` : ''}
     <div class="h" style="font-size:19px">${esc(it.name)}</div>
     ${it.url ? `<a class="sub" href="${esc(it.url)}" target="_blank" rel="noopener" style="display:block;margin-top:4px">Відкрити на сайті →</a>` : ''}
     <div class="sub">${esc(it.category)} · вдягав ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
@@ -311,6 +335,29 @@ function itemSheet(it) {
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
   s.el.querySelectorAll('[data-big]').forEach((im) => (im.onclick = () => sheet(`<img class="preview" src="${im.src}" alt="" style="aspect-ratio:auto">`)));
+  s.el.querySelectorAll('[data-ph]').forEach((im) => (im.onclick = () => photoSheet(it, gallery(it)[+im.dataset.ph], s)));
+  $('#morph', s.el).onclick = async () => {
+    const [file] = await pickFiles();
+    if (!file) return;
+    toast('Вирізаю фон…');
+    let p;
+    try { p = await cutoutOnWhite(file); } catch { p = await fileToJpeg(file, 1600, 0.92); }
+    await saveItem({ ...it, photos: [...gallery(it), p] });
+    s.close(); itemSheet(itemById(it.id));
+    toast('Фото додано — тапни на нього, щоб зробити головним');
+  };
+  $('#sitePh', s.el) && ($('#sitePh', s.el).onclick = async () => {
+    const b = $('#sitePh', s.el);
+    b.disabled = true; b.innerHTML = '<span class="spin"></span>';
+    try {
+      const urls = await ai.productPhotos(it.url);
+      const { photos, main } = await gatherProductPhotos(urls, (t) => (b.textContent = t.replace('…', '').slice(0, 22) + '…'));
+      if (!photos.length) throw new Error('Фото на сайті вже немає — товар, мабуть, зняли з продажу');
+      await saveItem({ ...it, photos: [...gallery(it), ...photos], img: photos[main] });
+      s.close(); itemSheet(itemById(it.id));
+      toast('Додав фото з сайту, головним зробив фото без моделі');
+    } catch (e) { toast(e.message || 'Не вдалося'); b.disabled = false; b.textContent = 'Фото з сайту'; }
+  });
   $('#newph', s.el).onclick = async () => {
     const [file] = await pickFiles();
     if (!file) return;
@@ -324,6 +371,7 @@ function itemSheet(it) {
       img = await fileToJpeg(file, 1600, 0.92);
       toast('Фон не вирізався — збережу фото як є');
     }
+    it.photos = [...gallery(it), img];
     it.img = img;
     await saveItem(it);
     box.innerHTML = `<img class="preview" src="${img}" alt="">`;
@@ -471,6 +519,19 @@ async function addFromPhoto(file, extra = {}, labels = []) {
   });
 }
 
+// Скачує фото товару (до 6) і визначає, яке з них без моделі — воно стає головним.
+async function gatherProductPhotos(urls, status) {
+  const list = [...new Set(urls.filter((u) => /^https?:/.test(u || '')))].slice(0, 6);
+  status && status(`Зберігаю фото з сайту… (${list.length})`);
+  const got = (await Promise.all(list.map((u) => downloadImage(u).catch(() => null)))).filter(Boolean);
+  let main = 0;
+  if (got.length > 1) {
+    status && status('Макс шукає фото без моделі…');
+    try { const i = await ai.pickFlatPhoto(got); if (i >= 0) main = i; } catch (e) { console.warn(e); }
+  }
+  return { photos: got, main };
+}
+
 async function addFromLink() {
   const s = sheet(`<div class="h" style="margin-top:0">Річ за посиланням</div>
     <label class="f">Посилання на товар</label><input id="url" type="url" placeholder="https://…">
@@ -478,21 +539,29 @@ async function addFromLink() {
   $('#go', s.el).onclick = async () => {
     const url = $('#url', s.el).value.trim();
     if (!/^https?:\/\//.test(url)) return toast('Встав посилання, що починається з https://');
-    $('#st', s.el).innerHTML = loading('Макс відкриває сторінку…');
+    const st = $('#st', s.el);
+    st.innerHTML = loading('Макс відкриває сторінку…');
     try {
       const d = await ai.itemFromLink(url);
-      let img = d.image_url || '';
-      if (img) {
-        $('#st', s.el).innerHTML = loading('Зберігаю фото з сайту…');
-        try { img = await downloadImage(img); } catch (e) { console.warn(e); }
-      }
-      $('#st', s.el).innerHTML = `${img ? `<img class="preview" style="margin-top:12px" src="${esc(img)}" alt="">` : ''}${itemForm(d)}
-        <button class="btn pri full" style="margin-top:12px" id="ok">Додати в гардероб</button>`;
-      $('#ok', s.el).onclick = async () => {
-        await saveItem({ ...readForm(s.el, d), id: uid(), img, imgUrl: d.image_url || '', url, storage: d.storage, care: d.care, style: d.style, warmth: d.warmth, added: Date.now(), wears: 0 });
-        s.close(); toast('Додано в гардероб'); render();
+      const { photos, main } = await gatherProductPhotos([...(d.image_urls || []), d.image_url],
+        (t) => { st.innerHTML = loading(t); });
+      let idx = main;
+      const draw = () => {
+        st.innerHTML = `${photos.length ? `<img class="preview" style="margin-top:12px" src="${photos[idx]}" alt="">
+          ${photos.length > 1 ? `<div class="sub" style="margin-top:8px">Головне фото для гардероба — тапни, щоб вибрати інше:</div>
+          <div class="thumbs">${photos.map((p, i) => `<img src="${p}" data-i="${i}" class="${i === idx ? 'main' : ''}" alt="">`).join('')}</div>` : ''}`
+          : '<div class="sub" style="margin-top:12px">Фото зі сторінки не вдалося зберегти — додаси своє через «Змінити фото».</div>'}
+          ${itemForm(d)}
+          <button class="btn pri full" style="margin-top:12px" id="ok">Додати в гардероб</button>`;
+        st.querySelectorAll('[data-i]').forEach((im) => (im.onclick = () => { Object.assign(d, readForm(s.el, d)); idx = +im.dataset.i; draw(); }));
+        $('#ok', s.el).onclick = async () => {
+          await saveItem({ ...readForm(s.el, d), id: uid(), img: photos[idx] || '', photos, imgUrl: d.image_url || '', url,
+            storage: d.storage, care: d.care, style: d.style, added: Date.now(), wears: 0 });
+          s.close(); toast('Додано в гардероб'); render();
+        };
       };
-    } catch (e) { $('#st', s.el).innerHTML = errBox(e); }
+      draw();
+    } catch (e) { st.innerHTML = errBox(e); }
   };
 }
 

@@ -131,7 +131,7 @@ export async function itemFromLink(url) {
   return ask({
     system: 'Ти експерт-стиліст. Відкрий сторінку товару й заповни картку речі для гардероба. Відповідай українською.',
     content: `Сторінка товару: ${url}
-Поверни ТІЛЬКИ JSON з полями: name, category (одне з: ${CATEGORIES.join(', ')}), color, material, seasons (масив з: Зима, Весна, Літо, Осінь), insulation (Без утеплення / На байці / флісі / Утеплена (синтепон, пух) / На хутрі), density (Тонка, легка (може просвічувати) / Середня / Щільна, груба), warmth (1-5), fit (oversize/звичайна/приталена/обтягуюча), style, storage, care, brand, price, image_url (пряме посилання на головне фото товару).`,
+Поверни ТІЛЬКИ JSON з полями: name, category (одне з: ${CATEGORIES.join(', ')}), color, material, seasons (масив з: Зима, Весна, Літо, Осінь), insulation (Без утеплення / На байці / флісі / Утеплена (синтепон, пух) / На хутрі), density (Тонка, легка (може просвічувати) / Середня / Щільна, груба), warmth (1-5), fit (oversize/звичайна/приталена/обтягуюча), style, storage, care, brand, price, image_url (пряме посилання на головне фото товару), image_urls (масив прямих посилань на ВСІ фото товару з галереї сторінки, до 8, у великому розмірі — і на моделі, і окремо річ без моделі; у Zara/Bershka/Pull&Bear фото без моделі зазвичай останні в галереї).`,
     web: true,
     effort: 'low',
   });
@@ -151,6 +151,33 @@ export async function findByLabel({ img, labels, known }) {
  "url": "посилання на сторінку товару або порожньо", "image_url": "пряме посилання на головне фото товару або порожньо"}
 Чого не видно або не знайшов — пиши порожній рядок.` });
   return ask({ system: 'Ти стиліст-експерт, вмієш читати бірки одягу й шукати товари в інтернеті. Відповідай українською.', content, web: true, effort: 'medium' });
+}
+
+// ---------- Вибір фото без моделі ----------
+
+export async function pickFlatPhoto(photos) {
+  const content = [];
+  photos.forEach((p, i) => { content.push({ type: 'text', text: `Фото ${i}:` }); content.push(dataUrlToBlock(p)); });
+  content.push({ type: 'text', text: 'Це фото одного товару з сайту магазину. Яке фото показує саму річ БЕЗ людини/моделі (річ лежить або висить окремо, предметна зйомка)? Якщо таких кілька — вибери те, де річ видно найповніше спереду. Якщо такого нема — -1.' });
+  const r = await ask({
+    system: 'Ти допомагаєш вибрати фото для каталогу гардероба.',
+    content,
+    schema: { type: 'object', additionalProperties: false, required: ['flat_index'], properties: { flat_index: { type: 'integer' } } },
+    effort: 'low',
+  });
+  return Number.isInteger(r.flat_index) && r.flat_index >= 0 && r.flat_index < photos.length ? r.flat_index : -1;
+}
+
+// Лише фото товару за посиланням (для речей, доданих раніше)
+export async function productPhotos(url) {
+  const r = await ask({
+    system: 'Ти відкриваєш сторінки товарів і знаходиш фото.',
+    content: `Сторінка товару: ${url}
+Поверни ТІЛЬКИ JSON: {"image_urls": [до 8 прямих посилань на всі фото товару з галереї, у великому розмірі — і на моделі, і окремо річ без моделі]}`,
+    web: true,
+    effort: 'low',
+  });
+  return Array.isArray(r.image_urls) ? r.image_urls : [];
 }
 
 // ---------- Образи на день ----------
