@@ -33,7 +33,7 @@ ok = 0
 for s in subs:
     try:
         webpush(subscription_info=s, data=payload, vapid_private_key=os.environ["VAPID_PRIVATE"],
-                vapid_claims={"sub": "https://aaandrij-15.github.io/fitly/"}, ttl=3600)
+                vapid_claims={"sub": "mailto:fitly-app@users.noreply.github.com"}, ttl=3600)
         ok += 1
     except WebPushException as e:
         print("Не надіслалось:", e)
