@@ -1,7 +1,7 @@
 import { db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary, tripForecast } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
-import { tryOn, getHfToken, setHfToken } from './tryon.js';
+import { tryOn, tryOnLower, getHfToken, setHfToken } from './tryon.js';
 import * as cloud from './sync.js';
 import * as ai from './ai.js';
 
@@ -221,12 +221,14 @@ async function renderOutfits(force = false) {
       <div class="outfit">${imgs.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:10px">${esc(o?.why || '')}</div>
       ${o?.extras ? `<div class="sub" style="margin-top:6px">+ ${esc(o.extras)}</div>` : ''}
+      <div id="lookBox"></div>
       <div class="dots">${outs.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
       <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">Вдягаю</button></div>
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Підібрати заново</button>
     </div>
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
   $('#next').onclick = () => { state.outfitIdx = (i + 1) % outs.length; renderOutfits(); };
+  showLook(`look_${key}_${i}`, imgs, i === 0 && !!getHfToken());
   $('#regen').onclick = () => renderOutfits(true);
   $('#wear').onclick = async () => {
     for (const it of imgs) { it.wears = (it.wears || 0) + 1; it.lastWorn = today(); await saveItem(it); }
@@ -322,6 +324,60 @@ function showTrip(t, idx, box) {
     await kv.set('trips', all);
   }));
   box.scrollIntoView({ behavior: 'smooth' });
+}
+
+// ---------- Образ на мені (примірка всього образу) ----------
+const TOP_ORDER = ['Куртки і пальта', 'Светри і худі', 'Сорочки', 'Футболки', 'Термобілизна'];
+function lookParts(items) {
+  const top = TOP_ORDER.map((c) => items.find((x) => x.category === c)).find(Boolean)
+    || items.find((x) => x.category === 'Спорт' && !/штан|брюк|джогер/i.test(x.name));
+  const bottom = items.find((x) => x.category === 'Штани і джинси' || x.category === 'Шорти')
+    || items.find((x) => x.category === 'Спорт' && /штан|брюк|джогер/i.test(x.name));
+  return { top, bottom };
+}
+let lookBusy = false;
+async function showLook(cacheKey, items, auto) {
+  const box = $('#lookBox');
+  if (!box) return;
+  const cached = await kv.get(cacheKey);
+  const person = await kv.get('tryonPhoto');
+  const { top, bottom } = lookParts(items);
+  if (cached) {
+    box.innerHTML = `<img class="preview" src="${cached}" alt="" style="aspect-ratio:3/4;object-fit:cover;margin-top:10px" data-big="1">`;
+    $('[data-big]', box).onclick = (e) => sheet(`<img class="preview" src="${e.target.src}" alt="" style="aspect-ratio:auto">`);
+    return;
+  }
+  if (!top && !bottom) return;
+  box.innerHTML = `<button class="btn full" style="margin-top:10px" id="lookGo">Показати цей образ на мені</button>`;
+  const run = async () => {
+    if (lookBusy) return;
+    let me = person;
+    if (!me) {
+      const [f] = await pickFiles();
+      if (!f) return;
+      me = await fileToJpeg(f, 1400, 0.92);
+      await kv.set('tryonPhoto', me);
+    }
+    lookBusy = true;
+    const status = (t) => { if ($('#lookBox')) $('#lookBox').innerHTML = `<div class="card" style="margin-top:10px">${loading(t)}</div>`; };
+    let img = me, note = '';
+    try {
+      if (top) img = await tryOn(img, top.img, top.name, status);
+      if (bottom) {
+        try { img = await tryOnLower(img, bottom.img, status); }
+        catch (e) { note = 'Штани не вдалося приміряти: ' + e.message; }
+      }
+      if (img !== me) await kv.set(cacheKey, img);
+      if ($('#lookBox')) {
+        $('#lookBox').innerHTML = `<img class="preview" src="${img}" alt="" style="aspect-ratio:3/4;object-fit:cover;margin-top:10px">
+          ${note ? `<div class="sub" style="margin-top:6px">${esc(note)}</div>` : ''}<div class="sub" style="margin-top:4px">Приблизний вигляд: колір і фасон — так, точна посадка й довжина — ні.</div>`;
+      }
+    } catch (e) {
+      if ($('#lookBox')) { $('#lookBox').innerHTML = errBox(e); }
+    } finally { lookBusy = false; }
+  };
+  $('#lookGo').onclick = run;
+  if (auto && person) run();
 }
 
 // ---------- ГАРДЕРОБ ----------
