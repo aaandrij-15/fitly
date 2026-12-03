@@ -1,0 +1,232 @@
+// «Розум» стиліста: Claude API. Ключ зберігається лише на цьому пристрої.
+import Anthropic from 'https://esm.sh/@anthropic-ai/sdk@latest';
+import { dataUrlToBlock } from './images.js';
+
+export const MODEL = 'claude-opus-5-5';
+const FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
+
+export const CATEGORIES = [
+  'Футболки', 'Сорочки', 'Светри і худі', 'Куртки і пальта', 'Штани і джинси', 'Шорти',
+  'Кросівки', 'Взуття', 'Аксесуари', 'Термобілизна', 'Спорт', 'Інше',
+];
+
+export function getKey() { return localStorage.getItem('fitly_api_key') || ''; }
+export function setKey(k) { localStorage.setItem('fitly_api_key', k.trim()); }
+
+function client() {
+  const apiKey = getKey();
+  if (!apiKey) throw new Error('Додай ключ Claude API у профілі (кружечок угорі праворуч).');
+  return new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+}
+
+function textOf(msg) {
+  return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
+}
+
+function friendly(err) {
+  const s = err?.status;
+  if (s === 401) return new Error('Ключ Claude API не підходить. Перевір його в профілі.');
+  if (s === 429) return new Error('Забагато запитів підряд. Зачекай хвилину й спробуй ще.');
+  if (s === 400 && /credit|balance/i.test(err.message || '')) return new Error('На рахунку Claude API закінчились кошти.');
+  if (err instanceof Error && !s) return err;
+  return new Error('Стиліст зараз недоступний: ' + (err?.message || err));
+}
+
+// Один запит. schema → відповідь гарантовано JSON. web → може шукати в інтернеті.
+export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000 }) {
+  const c = client();
+  const messages = [{ role: 'user', content }];
+  const params = { model: MODEL, max_tokens: maxTokens, system, messages, output_config: { effort }, ...FALLBACK };
+  if (schema) params.output_config.format = { type: 'json_schema', schema };
+  if (web) {
+    params.tools = [
+      { type: 'web_search_20260209', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', country: 'UA' } },
+      { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 4 },
+    ];
+  }
+  let msg;
+  try {
+    for (let i = 0; i < 4; i++) {
+      msg = await c.beta.messages.stream(params).finalMessage();
+      if (msg.stop_reason !== 'pause_turn') break;
+      messages.push({ role: 'assistant', content: msg.content });
+    }
+  } catch (e) {
+    throw friendly(e);
+  }
+  if (msg.stop_reason === 'refusal') throw new Error('Стиліст не може відповісти на цей запит.');
+  const text = textOf(msg);
+  if (!schema && !web) return text;
+  const a = text.indexOf('{'), b = text.lastIndexOf('}');
+  if (a < 0 || b < a) throw new Error('Стиліст відповів незрозуміло. Спробуй ще раз.');
+  return JSON.parse(text.slice(a, b + 1));
+}
+
+// ---------- Персона стиліста ----------
+
+export function stylistSystem(profile, wardrobeText) {
+  const p = profile || {};
+  return `Ти — Макс, персональний стиліст ${p.name || 'користувача'}. Молодий, спортивний, зі смаком.
+Характер: дружній, з гумором, але справжній професіонал і чесний — якщо річ не пасує, кажеш прямо й пояснюєш чому. Коли треба — строгий.
+Мова: українська, просто, без води. Відповідай коротко, як у месенджері, якщо не просять розгорнуто.
+
+Про клієнта:
+- Зріст: ${p.height || '?'} см, вага: ${p.weight || '?'} кг. Місто: ${p.city || '?'}.
+- Мірки: ${p.measurements || 'ще не заповнені (будуть пізніше) — розмір рекомендуй обережно, з поясненням'}.
+- Теплова чутливість: ${p.heat || 'нормальна'}.
+- Улюблені стилі: ${(p.styles || []).join(', ') || 'ще вивчаємо'}.
+- Профіль стилю (з його скрінів і правок): ${p.styleProfile || 'ще не сформований'}.
+- Додатково: ${p.notes || '—'}.
+
+Правила:
+- Підбираєш одяг, аксесуари, зачіску/бороду і обов'язково парфуми, враховуєш колоротип і фігуру, коли знаєш їх.
+- Іноді пропонуєш щось нове, але основа — його стиль.
+- Купує і платить він сам; ти даєш поради, посилання й розмір.
+
+Його гардероб (id | розділ | назва | колір | матеріал | сезон | тепло 1-5 | посадка | стан):
+${wardrobeText || '(поки порожній)'}`;
+}
+
+export function wardrobeText(items) {
+  return items.map((i) => [i.id, i.category, i.name, i.color, i.material, i.season, i.warmth, i.fit, i.inWash ? 'У ПРАННІ' : 'доступна'].join(' | ')).join('\n');
+}
+
+// ---------- Розпізнавання речі ----------
+
+const ITEM_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['name', 'category', 'color', 'material', 'season', 'warmth', 'fit', 'style', 'storage', 'care'],
+  properties: {
+    name: { type: 'string', description: 'Коротка назва, напр. «Худі оверсайз оливкове»' },
+    category: { type: 'string', enum: CATEGORIES },
+    color: { type: 'string' },
+    material: { type: 'string', description: 'Ймовірна тканина' },
+    season: { type: 'string', enum: ['всесезон', 'літо', 'весна-осінь', 'зима'] },
+    warmth: { type: 'integer', description: '1 — дуже легка, 5 — дуже тепла' },
+    fit: { type: 'string', enum: ['oversize', 'звичайна', 'приталена/обтягуюча'] },
+    style: { type: 'string', description: 'streetwear / old money / casual / спорт / класика тощо' },
+    storage: { type: 'string', description: 'Як зберігати: вішак чи полиця і чому, 1 речення' },
+    care: { type: 'string', description: 'Як прати й доглядати, 1-2 речення' },
+  },
+};
+
+export async function recognizeItem(imageDataUrl, extra = '') {
+  return ask({
+    system: 'Ти експерт-стиліст. Визнач річ на фото для каталогу гардероба. Відповідай українською.',
+    content: [dataUrlToBlock(imageDataUrl), { type: 'text', text: `Опиши цю річ. ${extra}` }],
+    schema: ITEM_SCHEMA,
+    effort: 'low',
+  });
+}
+
+export async function itemFromLink(url) {
+  return ask({
+    system: 'Ти експерт-стиліст. Відкрий сторінку товару й заповни картку речі для гардероба. Відповідай українською.',
+    content: `Сторінка товару: ${url}
+Поверни ТІЛЬКИ JSON з полями: name, category (одне з: ${CATEGORIES.join(', ')}), color, material, season (всесезон/літо/весна-осінь/зима), warmth (1-5), fit (oversize/звичайна/приталена/обтягуюча), style, storage, care, brand, price, image_url (пряме посилання на головне фото товару).`,
+    web: true,
+    effort: 'low',
+  });
+}
+
+// ---------- Образи на день ----------
+
+const OUTFITS_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['outfits', 'tip'],
+  properties: {
+    outfits: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['title', 'style', 'item_ids', 'why', 'extras'],
+        properties: {
+          title: { type: 'string' },
+          style: { type: 'string' },
+          item_ids: { type: 'array', items: { type: 'string' } },
+          why: { type: 'string', description: '1-2 речення, чому саме так' },
+          extras: { type: 'string', description: 'Аксесуари, парфум, чого не вистачає в гардеробі' },
+        },
+      },
+    },
+    tip: { type: 'string', description: 'Коротка порада від Макса на день' },
+  },
+};
+
+export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent }) {
+  const available = items.filter((i) => !i.inWash);
+  return ask({
+    system: stylistSystem(profile, wardrobeText(available)),
+    content: `Підбери 3 образи на сьогодні ТІЛЬКИ з речей гардероба (бери їхні id).
+Погода: ${weather}
+Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
+Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.
+Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ.
+Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,
+    schema: OUTFITS_SCHEMA,
+  });
+}
+
+// ---------- Оцінка речі в магазині ----------
+
+export async function evaluateShopItem({ profile, items, photos, price, note }) {
+  const content = photos.map(dataUrlToBlock);
+  content.push({
+    type: 'text',
+    text: `Я в магазині. На фото річ${photos.length > 1 ? ' (і, можливо, етикетка зі складом/розміром)' : ''}. Ціна: ${price || 'не вказана'}. ${note || ''}
+Оціни її як мій стиліст. Обов'язково:
+1) чи пасує до мого стилю, фігури, кольорів;
+2) якість: тканина, чи буде кошлатитися, чи сяде після прання, чи варта ціни;
+3) розмір для мене (якщо мірок ще нема — скажи, на що орієнтуватись);
+4) знайди в інтернеті цю саму або дуже схожу річ дешевше (українські магазини, сайти брендів, OLX/Vinted), дай посилання;
+5) 2-3 образи з цією річчю та моїм гардеробом (id речей).
+Поверни ТІЛЬКИ JSON:
+{"score": число 1-10, "verdict": "Брати" | "Подумати" | "Не брати", "summary": "1-2 речення",
+ "size_advice": "...", "fabric": "склад/тип тканини", "quality": "оцінка якості", "pilling_risk": "низький|середній|високий",
+ "price_opinion": "...", "cheaper": [{"store": "...", "price": "...", "url": "..."}],
+ "outfits": [{"title": "...", "item_ids": ["..."], "why": "..."}]}`,
+  });
+  return ask({ system: stylistSystem(profile, wardrobeText(items)), content, web: true, effort: 'medium' });
+}
+
+// ---------- Вивчення стилю за скрінами ----------
+
+const STYLE_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['summary', 'styles', 'colors', 'silhouettes', 'key_items', 'avoid'],
+  properties: {
+    summary: { type: 'string', description: 'Що ти зрозумів про його смак, 2-4 речення від першої особи Макса' },
+    styles: { type: 'array', items: { type: 'string' } },
+    colors: { type: 'array', items: { type: 'string' } },
+    silhouettes: { type: 'string' },
+    key_items: { type: 'array', items: { type: 'string' } },
+    avoid: { type: 'array', items: { type: 'string' } },
+  },
+};
+
+export async function analyzeStyle({ profile, photos }) {
+  const content = photos.map(dataUrlToBlock);
+  content.push({ type: 'text', text: 'Це образи, які мені подобаються (скріни з TikTok/Instagram/Pinterest). Визнач мій смак.' });
+  return ask({ system: stylistSystem(profile, ''), content, schema: STYLE_SCHEMA });
+}
+
+// ---------- Чат ----------
+
+export function chatStream({ profile, items, history, onText }) {
+  const c = client();
+  const stream = c.beta.messages.stream({
+    model: MODEL,
+    max_tokens: 16000,
+    system: stylistSystem(profile, wardrobeText(items)),
+    messages: history,
+    output_config: { effort: 'low' },
+    tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 4, user_location: { type: 'approximate', country: 'UA' } }],
+    ...FALLBACK,
+  });
+  stream.on('text', (t) => onText(t));
+  return stream.finalMessage().catch((e) => { throw friendly(e); });
+}

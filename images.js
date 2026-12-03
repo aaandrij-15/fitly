@@ -1,0 +1,81 @@
+// Робота з фото: стиснення і вирізання фону (прямо в браузері, безкоштовно).
+
+function loadImage(src) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Не вдалося відкрити фото'));
+    img.src = src;
+  });
+}
+
+// Будь-яке фото → JPEG не більше maxSide пікселів (для збереження й для ШІ).
+export async function fileToJpeg(file, maxSide = 1280, quality = 0.85) {
+  const url = URL.createObjectURL(file);
+  try {
+    const img = await loadImage(url);
+    const k = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const c = document.createElement('canvas');
+    c.width = Math.round(img.width * k);
+    c.height = Math.round(img.height * k);
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0, c.width, c.height);
+    return c.toDataURL('image/jpeg', quality);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+let bgLib;
+async function lib() {
+  if (!bgLib) bgLib = import('https://cdn.jsdelivr.net/npm/@imgly/background-removal@1/+esm');
+  return bgLib;
+}
+
+// Вирізає фон і кладе річ по центру квадрата на білому фоні.
+export async function cutoutOnWhite(file, onProgress) {
+  const { removeBackground } = await lib();
+  const blob = await removeBackground(file, {
+    progress: (key, cur, total) => onProgress && total && onProgress(Math.round((cur / total) * 100)),
+  });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = await loadImage(url);
+    // Обрізаємо прозорі краї
+    const t = document.createElement('canvas');
+    t.width = img.width; t.height = img.height;
+    const tctx = t.getContext('2d');
+    tctx.drawImage(img, 0, 0);
+    const data = tctx.getImageData(0, 0, t.width, t.height).data;
+    let x0 = t.width, y0 = t.height, x1 = 0, y1 = 0;
+    for (let y = 0; y < t.height; y += 2) {
+      for (let x = 0; x < t.width; x += 2) {
+        if (data[(y * t.width + x) * 4 + 3] > 20) {
+          if (x < x0) x0 = x; if (x > x1) x1 = x;
+          if (y < y0) y0 = y; if (y > y1) y1 = y;
+        }
+      }
+    }
+    if (x1 <= x0 || y1 <= y0) { x0 = 0; y0 = 0; x1 = t.width; y1 = t.height; }
+    const w = x1 - x0, h = y1 - y0;
+    const size = 900, pad = 0.08;
+    const k = Math.min((size * (1 - 2 * pad)) / w, (size * (1 - 2 * pad)) / h);
+    const c = document.createElement('canvas');
+    c.width = size; c.height = size;
+    const ctx = c.getContext('2d');
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(0, 0, size, size);
+    ctx.drawImage(t, x0, y0, w, h, (size - w * k) / 2, (size - h * k) / 2, w * k, h * k);
+    return c.toDataURL('image/jpeg', 0.88);
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
+
+export function dataUrlToBlock(dataUrl) {
+  const [head, data] = dataUrl.split(',');
+  const media = head.slice(5, head.indexOf(';'));
+  return { type: 'image', source: { type: 'base64', media_type: media, data } };
+}
