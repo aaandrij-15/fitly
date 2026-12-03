@@ -59,3 +59,14 @@ export function weatherSummary(w, place) {
   return `${place.name}. Зараз ${w.now.temp}° (відчувається ${w.now.feels}°), ${w.now.text}, вітер ${w.now.wind} м/с. ` +
     `За день: від ${w.today.min}° до ${w.today.max}°, ймовірність опадів ${w.today.rain}%. ${parts.join('; ')}.`;
 }
+
+// Прогноз на дати поїздки (Open-Meteo дає до 16 днів наперед). Далі — null, і Макс орієнтується на клімат.
+export async function tripForecast(place, from, to) {
+  const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
+    `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&start_date=${from}&end_date=${to}`;
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const j = await r.json();
+  if (!j.daily) return null;
+  return j.daily.time.map((d, i) => `${d}: ${Math.round(j.daily.temperature_2m_min[i])}…${Math.round(j.daily.temperature_2m_max[i])}°, ${CODES[j.daily.weather_code[i]] || ''}, опади ${j.daily.precipitation_probability_max[i]}%`).join('; ');
+}

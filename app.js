@@ -1,5 +1,5 @@
 import { db, kv } from './db.js';
-import { getWeather, geocode, weatherSummary } from './weather.js';
+import { getWeather, geocode, weatherSummary, tripForecast } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
 import { tryOn, getHfToken, setHfToken } from './tryon.js';
 import * as ai from './ai.js';
@@ -140,7 +140,10 @@ async function viewToday() {
     <div class="card" id="wx">${loading('Дивлюсь погоду…')}</div>
     <div class="chips" id="days">${DAY_TYPES.map((d) => `<button class="chip ${d === state.dayType ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}</button>`).join('')}</div>
     <div class="row sub">Пішки на вулиці: <input id="walk" type="number" min="0" max="120" value="${p.walkMin}" style="width:70px;padding:6px 8px"> хв</div>
-    <div id="outfits"></div>`;
+    <div id="outfits"></div>
+    <div class="btns" style="margin-top:14px"><button class="btn" id="goDiary">Щоденник образів</button><button class="btn" id="goTrip">Зібрати валізу</button></div>`;
+  $('#goDiary').onclick = diarySheet;
+  $('#goTrip').onclick = tripsSheet;
 
   $('#days').onclick = (e) => {
     const b = e.target.closest('[data-d]');
@@ -221,6 +224,95 @@ async function renderOutfits(force = false) {
     await db.put('diary', { date: today(), ids: imgs.map((x) => x.id), title: o.title, dayType: state.dayType });
     toast('Записав у щоденник. Гарного дня!');
   };
+}
+
+// ---------- Щоденник образів ----------
+async function diarySheet() {
+  const s = sheet('<div class="h" style="margin-top:0">Щоденник образів</div><div id="dy"></div>');
+  const draw = async () => {
+    const list = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1));
+    const counts = {};
+    list.forEach((d) => d.ids.forEach((id) => (counts[id] = (counts[id] || 0) + 1)));
+    const top = Object.entries(counts).sort((a, b) => b[1] - a[1]).slice(0, 5).map(([id, n]) => [itemById(id), n]).filter(([x]) => x);
+    $('#dy', s.el).innerHTML = !list.length
+      ? '<div class="empty">Тут з\'являтимуться образи, які ти вдягав. На екрані «Сьогодні» натисни «Вдягаю» — і день запишеться.</div>'
+      : `${top.length ? `<div class="card"><b>Найчастіше носиш</b><div class="outfit">${top.map(([x, n]) => `<div><img src="${x.img || NOPHOTO}" alt=""><div class="sub" style="font-size:11px">${esc(x.name)} · ${n}×</div></div>`).join('')}</div></div>` : ''}
+        ${list.map((d) => `<div class="card"><div class="between"><b>${esc(new Date(d.date).toLocaleDateString('uk-UA', { weekday: 'short', day: 'numeric', month: 'long' }))}</b><span class="sub">${esc(d.dayType || '')}</span></div>
+          <div class="sub" style="margin-top:2px">${esc(d.title || '')}</div>
+          <div class="outfit">${d.photo ? `<img src="${d.photo}" alt="" data-big="1" style="object-fit:cover">` : ''}${d.ids.map(itemById).filter(Boolean).map((x) => `<img src="${x.img || NOPHOTO}" alt="">`).join('')}</div>
+          <button class="btn sm" style="margin-top:8px" data-photo="${d.date}">${I.cam} ${d.photo ? 'Змінити фото дня' : 'Додати фото дня'}</button></div>`).join('')}`;
+    s.el.querySelectorAll('[data-big]').forEach((im) => (im.onclick = () => sheet(`<img class="preview" src="${im.src}" alt="" style="aspect-ratio:auto">`)));
+    s.el.querySelectorAll('[data-photo]').forEach((b) => (b.onclick = async () => {
+      const [f] = await pickFiles();
+      if (!f) return;
+      const e = list.find((x) => x.date === b.dataset.photo);
+      await db.put('diary', { ...e, photo: await fileToJpeg(f, 1200, 0.88) });
+      draw();
+    }));
+  };
+  draw();
+}
+
+// ---------- Валіза ----------
+async function tripsSheet() {
+  const trips = (await kv.get('trips')) || [];
+  const d0 = today();
+  const s = sheet(`<div class="h" style="margin-top:0">Зібрати валізу</div>
+    <div class="card">
+      <label class="f">Куди</label><input id="tCity" placeholder="Київ, Краків, Барселона…">
+      <div class="row">${field('З', `<input id="tFrom" type="date" value="${d0}">`)}${field('По', `<input id="tTo" type="date" value="${d0}">`)}</div>
+      <label class="f">Плани (необов'язково)</label><input id="tPurpose" placeholder="2 дні прогулянки, вечеря в ресторані, концерт">
+      <label class="f">Багаж</label><select id="tBag"><option>Рюкзак</option><option>Ручна поклажа</option><option>Велика валіза</option></select>
+      <button class="btn pri full" style="margin-top:12px" id="tGo">Зібрати</button>
+    </div><div id="tRes"></div>
+    ${trips.length ? `<div class="h2">Мої поїздки</div>${trips.map((t, i) => `<button class="card" style="width:100%;text-align:left" data-trip="${i}"><b>${esc(t.city)}</b><div class="sub">${esc(t.from)} — ${esc(t.to)}</div></button>`).join('')}` : ''}`);
+  s.el.querySelectorAll('[data-trip]').forEach((b) => (b.onclick = () => showTrip(trips[+b.dataset.trip], +b.dataset.trip, $('#tRes', s.el))));
+  $('#tGo', s.el).onclick = async () => {
+    const city = $('#tCity', s.el).value.trim();
+    const from = $('#tFrom', s.el).value, to = $('#tTo', s.el).value;
+    if (!city) return toast('Напиши, куди їдеш');
+    if (to < from) return toast('Дата «По» раніше за «З»');
+    if (!state.items.length) return toast('Спершу додай речі в гардероб');
+    const box = $('#tRes', s.el);
+    box.innerHTML = `<div class="card">${loading('Дивлюсь погоду й збираю валізу…')}</div>`;
+    try {
+      const place = await geocode(city);
+      const forecast = await tripForecast(place, from, to).catch(() => null);
+      const days = Math.round((new Date(to) - new Date(from)) / 864e5) + 1;
+      const trip = { city: place.name, from, to, days, purpose: $('#tPurpose', s.el).value.trim(), bag: $('#tBag', s.el).value };
+      const r = await ai.packTrip({ profile: state.profile, items: state.items, trip, weather: forecast });
+      const saved = { ...trip, forecast, r, packed: [] };
+      const all = [saved, ...((await kv.get('trips')) || [])].slice(0, 20);
+      await kv.set('trips', all);
+      showTrip(saved, 0, box);
+    } catch (e) { box.innerHTML = `<div class="card">${errBox(e)}</div>`; }
+  };
+}
+
+function showTrip(t, idx, box) {
+  const r = t.r;
+  const pack = (r.pack || []).map((p) => ({ ...p, it: itemById(p.id) })).filter((p) => p.it);
+  box.innerHTML = `<div class="card"><div class="between"><b>${esc(t.city)} · ${t.days} дн.</b><span class="sub" id="pc"></span></div>
+      ${t.forecast ? `<div class="sub" style="margin-top:4px">${esc(t.forecast)}</div>` : '<div class="sub" style="margin-top:4px">Точного прогнозу ще немає — Макс зібрав за типовою погодою.</div>'}</div>
+    <div class="card"><b>Що взяти</b>${pack.map((p) => `<label class="row" style="padding:8px 0;border-bottom:1px solid var(--line);gap:10px">
+      <input type="checkbox" data-pk="${p.id}" ${t.packed?.includes(p.id) ? 'checked' : ''} style="width:22px;height:22px;flex:none">
+      <img src="${p.it.img || NOPHOTO}" alt="" style="width:44px;height:44px;object-fit:contain;background:#fff;border-radius:8px">
+      <div><div style="font-size:14px">${esc(p.it.name)}</div><div class="sub" style="font-size:12px">${esc(p.why)}</div></div></label>`).join('')}</div>
+    ${(r.days || []).map((d) => `<div class="card"><b>${esc(d.day)}</b> <span class="sub">${esc(d.title)}</span>
+      <div class="outfit">${(d.item_ids || []).map(itemById).filter(Boolean).map((x) => `<img src="${x.img || NOPHOTO}" alt="">`).join('')}</div></div>`).join('')}
+    ${(r.missing || []).length ? `<div class="card"><b>Бракує в гардеробі</b>${r.missing.map((x) => `<div class="sub" style="color:var(--ink);margin-top:4px">• ${esc(x)}</div>`).join('')}</div>` : ''}
+    ${r.tips ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.tips)}</div></div>` : ''}`;
+  const count = () => { $('#pc', box).textContent = `зібрано ${t.packed.length} з ${pack.length}`; };
+  t.packed = t.packed || [];
+  count();
+  box.querySelectorAll('[data-pk]').forEach((c) => (c.onchange = async () => {
+    t.packed = c.checked ? [...new Set([...t.packed, c.dataset.pk])] : t.packed.filter((x) => x !== c.dataset.pk);
+    count();
+    const all = (await kv.get('trips')) || [];
+    all[idx] = t;
+    await kv.set('trips', all);
+  }));
+  box.scrollIntoView({ behavior: 'smooth' });
 }
 
 // ---------- ГАРДЕРОБ ----------

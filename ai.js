@@ -262,6 +262,28 @@ export async function productPhotosByName(name, brand = '') {
   return Array.isArray(r.image_urls) ? r.image_urls : [];
 }
 
+// ---------- Валіза ----------
+
+export async function packTrip({ profile, items, trip, weather }) {
+  return ask({
+    system: stylistSystem(profile, wardrobeText(items.filter((i) => !i.inWash))),
+    content: `Збери мені валізу в поїздку ТІЛЬКИ з речей гардероба (id).
+Куди: ${trip.city}. Дати: ${trip.from} — ${trip.to} (${trip.days} дн.). Мета/плани: ${trip.purpose || 'звичайна поїздка'}. Багаж: ${trip.bag || 'не вказано'}.
+Погода: ${weather || 'точного прогнозу ще немає — орієнтуйся на типовий клімат цього міста в ці дати й попередь про це'}.
+Мінімум речей, максимум образів (капсула): кожна річ має поєднуватися з кількома іншими. На кожен день — образ. Не забудь взуття, верхній одяг, термо (якщо холодно), аксесуари, парфум. Чого бракує в гардеробі — окремо.`,
+    schema: {
+      type: 'object', additionalProperties: false,
+      required: ['pack', 'days', 'missing', 'tips'],
+      properties: {
+        pack: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['id', 'why'], properties: { id: { type: 'string' }, why: { type: 'string' } } } },
+        days: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['day', 'title', 'item_ids'], properties: { day: { type: 'string' }, title: { type: 'string' }, item_ids: { type: 'array', items: { type: 'string' } } } } },
+        missing: { type: 'array', items: { type: 'string' } },
+        tips: { type: 'string', description: 'Як скласти валізу, щоб не помнулося; 2-3 поради' },
+      },
+    },
+  });
+}
+
 // ---------- Образи на день ----------
 
 const OUTFITS_SCHEMA = {
