@@ -84,13 +84,13 @@ export function stylistSystem(profile, wardrobeText) {
 - Купує і платить він сам; ти даєш поради, посилання й розмір.
 
 Речі з однаковою позначкою «комплект K…» — один комплект (напр. костюм): їх можна носити разом як комплект, а можна й окремо з іншими речами.
-Його гардероб (id | розділ | назва | колір | матеріал | сезон | тепло 1-5 | посадка | стан | комплект):
+Його гардероб (id | розділ | назва | колір | матеріал | сезони | утеплення | щільність тканини | тепло 1-5 | посадка | стан | комплект):
 ${wardrobeText || '(поки порожній)'}`;
 }
 
 export function wardrobeText(items) {
   const sets = [...new Set(items.map((i) => i.setId).filter(Boolean))];
-  return items.map((i) => [i.id, i.category, i.name, i.color, i.material, i.season, i.warmth, i.fit, i.inWash ? 'У ПРАННІ' : 'доступна',
+  return items.map((i) => [i.id, i.category, i.name, i.color, i.material, (i.seasons?.length ? i.seasons.join('/') : i.season), i.insulation || '', i.density || '', i.warmth, i.fit, i.inWash ? 'У ПРАННІ' : 'доступна',
     i.setId ? `комплект K${sets.indexOf(i.setId) + 1}` : ''].join(' | ')).join('\n');
 }
 
@@ -99,13 +99,15 @@ export function wardrobeText(items) {
 const ITEM_SCHEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['name', 'category', 'color', 'material', 'season', 'warmth', 'fit', 'style', 'storage', 'care'],
+  required: ['name', 'category', 'color', 'material', 'seasons', 'insulation', 'density', 'warmth', 'fit', 'style', 'storage', 'care'],
   properties: {
     name: { type: 'string', description: 'Коротка назва, напр. «Худі оверсайз оливкове». Для парфумів і годинників — бренд і модель, якщо видно/впізнаєш' },
     category: { type: 'string', enum: CATEGORIES },
     color: { type: 'string' },
     material: { type: 'string', description: 'Ймовірна тканина; для парфумів — основні ноти аромату; для аксесуарів — матеріал (сталь, шкіра…)' },
-    season: { type: 'string', enum: ['всесезон', 'літо', 'весна-осінь', 'зима'] },
+    seasons: { type: 'array', items: { type: 'string', enum: ['Зима', 'Весна', 'Літо', 'Осінь'] }, description: 'Усі сезони, коли річ можна носити. Річ на байці/флісі чи груба тепла — додавай і Зиму' },
+    insulation: { type: 'string', enum: ['Без утеплення', 'На байці / флісі', 'Утеплена (синтепон, пух)', 'На хутрі'], description: 'Чи є утеплення зсередини (байка/фліс видно на вивороті, манжетах, поясі)' },
+    density: { type: 'string', enum: ['Тонка, легка (може просвічувати)', 'Середня', 'Щільна, груба'], description: 'Щільність тканини; для футболок — чи тонка/просвічує, чи щільна' },
     warmth: { type: 'integer', description: '1 — дуже легка, 5 — дуже тепла' },
     fit: { type: 'string', enum: ['oversize', 'звичайна', 'приталена/обтягуюча'] },
     style: { type: 'string', description: 'streetwear / old money / casual / спорт / класика тощо' },
@@ -118,7 +120,7 @@ export async function recognizeItem(imageDataUrl, extra = '') {
   return ask({
     system: 'Ти експерт-стиліст. Визнач річ на фото для каталогу гардероба. Відповідай українською.',
     content: [dataUrlToBlock(imageDataUrl), { type: 'text', text: `Опиши цю річ. ${extra}
-Якщо це парфуми — розділ «Парфуми»: назва = бренд + аромат (якщо впізнаєш флакон), material = ноти, season = коли найкраще звучить, style = характер аромату (свіжий/деревний/солодкий, денний/вечірній), warmth = інтенсивність 1-5, storage = як зберігати флакон, care = скільки розпилень і куди.
+Якщо це парфуми — розділ «Парфуми»: назва = бренд + аромат (якщо впізнаєш флакон), material = ноти, seasons = коли найкраще звучить, insulation = «Без утеплення», density = «Середня», style = характер аромату (свіжий/деревний/солодкий, денний/вечірній), warmth = інтенсивність 1-5, storage = як зберігати флакон, care = скільки розпилень і куди.
 Якщо це годинник, ланцюжок, кепка, ремінь, окуляри, сумка тощо — розділ «Аксесуари»; для годинника спробуй визначити бренд і модель за циферблатом.` }],
     schema: ITEM_SCHEMA,
     effort: 'low',
@@ -129,7 +131,7 @@ export async function itemFromLink(url) {
   return ask({
     system: 'Ти експерт-стиліст. Відкрий сторінку товару й заповни картку речі для гардероба. Відповідай українською.',
     content: `Сторінка товару: ${url}
-Поверни ТІЛЬКИ JSON з полями: name, category (одне з: ${CATEGORIES.join(', ')}), color, material, season (всесезон/літо/весна-осінь/зима), warmth (1-5), fit (oversize/звичайна/приталена/обтягуюча), style, storage, care, brand, price, image_url (пряме посилання на головне фото товару).`,
+Поверни ТІЛЬКИ JSON з полями: name, category (одне з: ${CATEGORIES.join(', ')}), color, material, seasons (масив з: Зима, Весна, Літо, Осінь), insulation (Без утеплення / На байці / флісі / Утеплена (синтепон, пух) / На хутрі), density (Тонка, легка (може просвічувати) / Середня / Щільна, груба), warmth (1-5), fit (oversize/звичайна/приталена/обтягуюча), style, storage, care, brand, price, image_url (пряме посилання на головне фото товару).`,
     web: true,
     effort: 'low',
   });
@@ -185,7 +187,7 @@ export async function dailyOutfits({ profile, items, weather, dayType, walkMin, 
 Погода: ${weather}
 Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
 Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.
-Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ.
+Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ. Речі на байці/флісі — теплі, годяться і взимку. У спеку бери тонкі легкі тканини; щільну футболку — на прохолодніший день або коли не можна, щоб просвічувало.
 Аксесуари й парфуми з гардероба (розділи «Аксесуари», «Парфуми») можеш додавати в item_ids, а в extras коротко поясни, чому саме цей аромат і ці аксесуари.
 Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,
     schema: OUTFITS_SCHEMA,

@@ -248,12 +248,32 @@ function viewWardrobe() {
   });
 }
 
+// ---------- Сезони, утеплення, щільність ----------
+const SEASONS = ['Зима', 'Весна', 'Літо', 'Осінь'];
+const INSULATION = ['Без утеплення', 'На байці / флісі', 'Утеплена (синтепон, пух)', 'На хутрі'];
+const DENSITY = ['Тонка, легка (може просвічувати)', 'Середня', 'Щільна, груба'];
+const WARMTH = { 1: 'дуже легка', 2: 'легка', 3: 'середня', 4: 'тепла', 5: 'дуже тепла' };
+// Старі речі мали один «сезон» — переводимо в список
+function seasonsOf(d) {
+  if (Array.isArray(d.seasons) && d.seasons.length) return d.seasons;
+  return { 'всесезон': SEASONS, 'літо': ['Літо'], 'зима': ['Зима'], 'весна-осінь': ['Весна', 'Осінь'] }[d.season] || [];
+}
+function readSeasons(el) {
+  const seasons = [...el.querySelectorAll('[data-season].on')].map((b) => b.dataset.season);
+  return { seasons, season: seasons.length === 4 ? 'всесезон' : seasons.join(', ').toLowerCase() };
+}
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-season]'); if (b) b.classList.toggle('on'); });
+
 function itemForm(d) {
   return `<label class="f">Назва</label><input id="f_name" value="${esc(d.name)}">
     <label class="f">Розділ</label><select id="f_cat">${ai.CATEGORIES.map((c) => `<option ${c === d.category ? 'selected' : ''}>${c}</option>`).join('')}</select>
     <div class="row"><div style="flex:1"><label class="f">Колір</label><input id="f_color" value="${esc(d.color)}"></div>
       <div style="flex:1"><label class="f">Тканина</label><input id="f_mat" value="${esc(d.material)}"></div></div>
-    <div class="row"><div style="flex:1"><label class="f">Сезон</label><select id="f_season">${['всесезон', 'літо', 'весна-осінь', 'зима'].map((s) => `<option ${s === d.season ? 'selected' : ''}>${s}</option>`).join('')}</select></div>
+    <label class="f">Коли носити (можна кілька)</label>
+    <div class="chips" style="flex-wrap:wrap;margin:0">${SEASONS.map((x) => `<button type="button" class="chip ${seasonsOf(d).includes(x) ? 'on' : ''}" data-season="${x}">${x}</button>`).join('')}</div>
+    <div class="row"><div style="flex:1"><label class="f">Утеплення</label><select id="f_ins">${INSULATION.map((x) => `<option ${x === (d.insulation || INSULATION[0]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+      <div style="flex:1"><label class="f">Тканина за щільністю</label><select id="f_den">${DENSITY.map((x) => `<option ${x === (d.density || DENSITY[1]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
+    <div class="row"><div style="flex:1"><label class="f">Наскільки тепла</label><select id="f_warm">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === +(d.warmth || 3) ? 'selected' : ''}>${n} — ${WARMTH[n]}</option>`).join('')}</select></div>
       <div style="flex:1"><label class="f">Посадка</label><select id="f_fit">${['oversize', 'звичайна', 'приталена/обтягуюча'].map((s) => `<option ${s === d.fit ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
     <div class="row"><div style="flex:1"><label class="f">Бренд</label><input id="f_brand" value="${esc(d.brand || '')}"></div>
       <div style="flex:1"><label class="f">Розмір</label><input id="f_size" value="${esc(d.size || '')}"></div>
@@ -261,7 +281,8 @@ function itemForm(d) {
 }
 function readForm(el, d) {
   return { ...d, name: $('#f_name', el).value.trim() || 'Річ', category: $('#f_cat', el).value, color: $('#f_color', el).value,
-    material: $('#f_mat', el).value, season: $('#f_season', el).value, fit: $('#f_fit', el).value,
+    material: $('#f_mat', el).value, fit: $('#f_fit', el).value, ...readSeasons(el),
+    insulation: $('#f_ins', el).value, density: $('#f_den', el).value, warmth: +$('#f_warm', el).value,
     brand: $('#f_brand', el).value, size: $('#f_size', el).value, price: $('#f_price', el).value };
 }
 
@@ -279,8 +300,11 @@ function itemSheet(it) {
       ${it.category === 'Парфуми'
         ? `<div class="line"><span>Ноти</span><b>${esc(it.material || '—')}</b></div>
            <div class="line"><span>Характер · сила</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>
-           <div class="line"><span>Коли</span><b>${esc(it.season || '—')}</b></div>`
-        : `<div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
+           <div class="line"><span>Коли</span><b>${esc(seasonsOf(it).join(', ') || '—')}</b></div>`
+        : `<div class="line"><span>Коли носити</span><b>${esc(seasonsOf(it).join(', ') || '—')}</b></div>
+           ${it.insulation && it.insulation !== INSULATION[0] ? `<div class="line"><span>Утеплення</span><b>${esc(it.insulation)}</b></div>` : ''}
+           ${it.density ? `<div class="line"><span>Тканина</span><b>${esc(it.density)}</b></div>` : ''}
+           <div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
     </div>
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
     ${setBlock(it)}
@@ -393,7 +417,7 @@ async function addFromPhoto(file, extra = {}, labels = []) {
     toast('Фон не вирізався — збережу фото як є');
   }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${loading('Макс розпізнає річ…')}`;
-  let d = { name: '', category: 'Інше', color: '', material: '', season: 'всесезон', fit: 'звичайна', style: '', warmth: 3, storage: '', care: '', ...extra };
+  let d = { name: '', category: 'Інше', color: '', material: '', seasons: [], insulation: INSULATION[0], density: DENSITY[1], fit: 'звичайна', style: '', warmth: 3, storage: '', care: '', ...extra };
   let err = '';
   try { d = { ...d, ...(await ai.recognizeItem(img)), ...extra }; } catch (e) { err = errBox(e); }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${err}
