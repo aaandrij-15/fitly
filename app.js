@@ -68,7 +68,7 @@ const errBox = (e) => `<div class="err">${esc(e.message || e)}</div>`;
 
 const I = {
   home: '<svg class="i" viewBox="0 0 24 24"><path d="M3 11l9-7 9 7v9H3z"/></svg>',
-  hanger: '<svg class="i" viewBox="0 0 24 24"><path d="M12 5a2 2 0 1 1 2 2l-2 2M3 18l9-9 9 9z"/></svg>',
+  hanger: '<svg class="i" viewBox="0 0 24 24"><path d="M9.5 6a2.5 2.5 0 1 1 3.4 2.33A1.5 1.5 0 0 0 12 9.7V11M12 11L3 18h18z"/></svg>',
   cam: '<svg class="i" viewBox="0 0 24 24"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   bag: '<svg class="i" viewBox="0 0 24 24"><path d="M6 7h12l-1 13H7zM9 7a3 3 0 0 1 6 0"/></svg>',
   chat: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
