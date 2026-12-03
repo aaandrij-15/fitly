@@ -177,6 +177,7 @@ async function viewToday() {
 
 // Стрілки ← → на клавіатурі перемикають образи на екрані «Сьогодні»
 let outfitKeys = null;
+const fromMorning = new URLSearchParams(location.search).get('morning') === '1';
 document.addEventListener('keydown', (e) => {
   if (state.tab !== 'today' || !outfitKeys || document.querySelector('.sheet-bg')) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
@@ -257,7 +258,10 @@ async function renderOutfits(force = false) {
     if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
   });
   outfitKeys = (d) => go(d);
-  showLook(`look_${key}_${i}`, imgs, i === 0 && !!getHfToken());
+  // Сама примірка — лише раз на день, коли відкрив програму з ранкового сповіщення; при перегляді — тільки по кнопці
+  const autoLook = i === 0 && !!getHfToken() && fromMorning && localStorage.getItem('fitly_auto_look') !== today();
+  if (autoLook) localStorage.setItem('fitly_auto_look', today());
+  showLook(`look_${key}_${i}`, imgs, autoLook);
   $('#regen').onclick = () => renderOutfits(true);
   $('#wear').onclick = async () => {
     if (sameAsWorn) return toast('Цей образ уже записаний на сьогодні');
