@@ -274,7 +274,11 @@ function itemSheet(it) {
     <div class="card">
       <div class="line"><span>Зберігати</span><b>${esc(it.storage || '—')}</b></div>
       <div class="line"><span>Догляд</span><b>${esc(it.care || '—')}</b></div>
-      <div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>
+      ${it.category === 'Парфуми'
+        ? `<div class="line"><span>Ноти</span><b>${esc(it.material || '—')}</b></div>
+           <div class="line"><span>Характер · сила</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>
+           <div class="line"><span>Коли</span><b>${esc(it.season || '—')}</b></div>`
+        : `<div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
     </div>
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}

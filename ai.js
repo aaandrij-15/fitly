@@ -7,7 +7,7 @@ const FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'defau
 
 export const CATEGORIES = [
   'Футболки', 'Сорочки', 'Светри і худі', 'Куртки і пальта', 'Штани і джинси', 'Шорти',
-  'Кросівки', 'Взуття', 'Аксесуари', 'Термобілизна', 'Спорт', 'Інше',
+  'Кросівки', 'Взуття', 'Аксесуари', 'Парфуми', 'Термобілизна', 'Спорт', 'Інше',
 ];
 
 export function getKey() { return localStorage.getItem('fitly_api_key') || ''; }
@@ -98,10 +98,10 @@ const ITEM_SCHEMA = {
   additionalProperties: false,
   required: ['name', 'category', 'color', 'material', 'season', 'warmth', 'fit', 'style', 'storage', 'care'],
   properties: {
-    name: { type: 'string', description: 'Коротка назва, напр. «Худі оверсайз оливкове»' },
+    name: { type: 'string', description: 'Коротка назва, напр. «Худі оверсайз оливкове». Для парфумів і годинників — бренд і модель, якщо видно/впізнаєш' },
     category: { type: 'string', enum: CATEGORIES },
     color: { type: 'string' },
-    material: { type: 'string', description: 'Ймовірна тканина' },
+    material: { type: 'string', description: 'Ймовірна тканина; для парфумів — основні ноти аромату; для аксесуарів — матеріал (сталь, шкіра…)' },
     season: { type: 'string', enum: ['всесезон', 'літо', 'весна-осінь', 'зима'] },
     warmth: { type: 'integer', description: '1 — дуже легка, 5 — дуже тепла' },
     fit: { type: 'string', enum: ['oversize', 'звичайна', 'приталена/обтягуюча'] },
@@ -114,7 +114,9 @@ const ITEM_SCHEMA = {
 export async function recognizeItem(imageDataUrl, extra = '') {
   return ask({
     system: 'Ти експерт-стиліст. Визнач річ на фото для каталогу гардероба. Відповідай українською.',
-    content: [dataUrlToBlock(imageDataUrl), { type: 'text', text: `Опиши цю річ. ${extra}` }],
+    content: [dataUrlToBlock(imageDataUrl), { type: 'text', text: `Опиши цю річ. ${extra}
+Якщо це парфуми — розділ «Парфуми»: назва = бренд + аромат (якщо впізнаєш флакон), material = ноти, season = коли найкраще звучить, style = характер аромату (свіжий/деревний/солодкий, денний/вечірній), warmth = інтенсивність 1-5, storage = як зберігати флакон, care = скільки розпилень і куди.
+Якщо це годинник, ланцюжок, кепка, ремінь, окуляри, сумка тощо — розділ «Аксесуари»; для годинника спробуй визначити бренд і модель за циферблатом.` }],
     schema: ITEM_SCHEMA,
     effort: 'low',
   });
@@ -148,7 +150,7 @@ const OUTFITS_SCHEMA = {
           style: { type: 'string' },
           item_ids: { type: 'array', items: { type: 'string' } },
           why: { type: 'string', description: '1-2 речення, чому саме так' },
-          extras: { type: 'string', description: 'Аксесуари, парфум, чого не вистачає в гардеробі' },
+          extras: { type: 'string', description: 'Аксесуари і парфум з його гардероба (назвою), або чого не вистачає' },
         },
       },
     },
@@ -165,6 +167,7 @@ export async function dailyOutfits({ profile, items, weather, dayType, walkMin, 
 Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
 Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.
 Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ.
+Аксесуари й парфуми з гардероба (розділи «Аксесуари», «Парфуми») можеш додавати в item_ids, а в extras коротко поясни, чому саме цей аромат і ці аксесуари.
 Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,
     schema: OUTFITS_SCHEMA,
   });
