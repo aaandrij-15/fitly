@@ -201,6 +201,34 @@ export async function storageGuide(item) {
   return { guide: String(r.guide || '').trim(), fold: !!r.fold, videos };
 }
 
+// ---------- Перевірка, як він зберігає річ ----------
+
+export async function checkStorage(item, frames, note = '') {
+  const content = [];
+  if (item.img && item.img.startsWith('data:')) { content.push({ type: 'text', text: 'Сама річ:' }); content.push(dataUrlToBlock(item.img)); }
+  content.push({ type: 'text', text: frames.length > 1 ? 'Як я її зберігаю (кадри з фото/відео):' : 'Як я її зберігаю:' });
+  frames.forEach((f) => content.push(dataUrlToBlock(f)));
+  content.push({ type: 'text', text: `Річ: ${item.name}; тканина: ${item.material || '?'}; утеплення: ${item.insulation || '?'}; щільність: ${item.density || '?'}.
+${note ? `Мій коментар: ${note}
+` : ''}Подивись, як я зберігаю цю річ (спосіб складання, вішак, місце, сусідні речі, тіснота, світло, волога). Чи правильно це? Чи не нашкодить речі (розтягнення плечей чи колін, заломи, деформація, зсідання, затяжки, вигорання, запах, міль)? Якщо треба — як виправити, конкретно.` });
+  return ask({
+    system: stylistSystem({}, '').split('Про клієнта:')[0],
+    content,
+    schema: {
+      type: 'object', additionalProperties: false,
+      required: ['verdict', 'summary', 'good', 'risks', 'fix'],
+      properties: {
+        verdict: { type: 'string', enum: ['Правильно', 'Можна краще', 'Шкодить речі'] },
+        summary: { type: 'string', description: '1-2 речення' },
+        good: { type: 'array', items: { type: 'string' }, description: 'Що зроблено правильно' },
+        risks: { type: 'array', items: { type: 'string' }, description: 'Що може нашкодити і чому' },
+        fix: { type: 'array', items: { type: 'string' }, description: 'Що конкретно змінити, покроково' },
+      },
+    },
+    effort: 'medium',
+  });
+}
+
 // ---------- Образи на день ----------
 
 const OUTFITS_SCHEMA = {

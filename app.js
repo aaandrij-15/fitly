@@ -1,6 +1,6 @@
 import { db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary } from './weather.js';
-import { fileToJpeg, cutoutOnWhite, downloadImage } from './images.js';
+import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
 import * as ai from './ai.js';
 
 // ---------- Дрібниці ----------
@@ -293,6 +293,41 @@ function gallery(it) {
 
 const videoSite = (u) => (/tiktok\./i.test(u) ? 'TikTok' : /youtu\.?be/i.test(u) ? 'YouTube' : /instagram\./i.test(u) ? 'Instagram' : (u.match(/^https?:\/\/([^/]+)/) || [])[1] || '');
 
+// Перевірка: фото/відео того, як річ лежить чи висить → Макс каже, чи це правильно
+async function checkStorageFlow(it) {
+  const files = await pickFiles({ multiple: true, accept: 'image/*,video/*' });
+  if (!files.length) return;
+  const s = sheet(`<div class="h" style="margin-top:0">Чи правильно я зберігаю?</div><div class="sub">${esc(it.name)}</div>
+    <div id="chk">${loading('Готую фото…')}</div>`);
+  const box = $('#chk', s.el);
+  try {
+    let frames = [];
+    for (const f of files.slice(0, 4)) {
+      if (f.type.startsWith('video/')) frames.push(...(await videoFrames(f, 5)));
+      else frames.push(await fileToJpeg(f, 1280, 0.85));
+    }
+    frames = frames.slice(0, 8);
+    box.innerHTML = `<div class="thumbs">${frames.map((p) => `<img src="${p}" alt="">`).join('')}</div>
+      <label class="f">Коментар (необов'язково)</label><input id="chkNote" placeholder="Напр. лежить на дні шафи під іншими речами">
+      <button class="btn pri full" style="margin-top:10px" id="chkGo">Запитати Макса</button>`;
+    $('#chkGo', s.el).onclick = async () => {
+      const note = $('#chkNote', s.el).value.trim();
+      box.innerHTML = loading('Макс дивиться…');
+      try {
+        const r = await ai.checkStorage(it, frames, note);
+        const col = { 'Правильно': 'ok', 'Можна краще': 'wr', 'Шкодить речі': 'bd' }[r.verdict] || '';
+        const list = (title, arr) => (arr?.length ? `<div style="margin-top:10px"><b>${title}</b>${arr.map((x) => `<div class="sub" style="color:var(--ink);margin-top:4px">• ${esc(x)}</div>`).join('')}</div>` : '');
+        box.innerHTML = `<div class="card"><div style="font-size:18px;font-weight:700" class="${col}">${esc(r.verdict)}</div>
+          <div class="sub" style="margin-top:4px;color:var(--ink)">${esc(r.summary)}</div>
+          ${list('Що добре', r.good)}${list('Що може нашкодити', r.risks)}${list('Як виправити', r.fix)}</div>
+          <button class="btn full" style="margin-top:10px" id="chkMore">Перевірити ще раз</button>`;
+        $('#chkMore', s.el).onclick = () => { s.close(); checkStorageFlow(itemById(it.id)); };
+        await saveItem({ ...itemById(it.id), storageCheck: { date: today(), verdict: r.verdict, summary: r.summary } });
+      } catch (e) { box.innerHTML = errBox(e); }
+    };
+  } catch (e) { box.innerHTML = errBox(e); }
+}
+
 // Поради щодо зберігання: генеруються один раз і зберігаються в речі
 async function storageSheet(it, again = false) {
   const s = sheet(`<div class="h" style="margin-top:0">Як зберігати</div><div class="sub">${esc(it.name)}</div><div id="sg"></div>`);
@@ -302,8 +337,10 @@ async function storageSheet(it, again = false) {
         <div class="list" style="margin-top:6px">${videos.map((v) => `<a href="${esc(v.url)}" target="_blank" rel="noopener">▶ ${esc(v.title || v.url)}
           <span class="sub" style="display:block;font-size:11.5px">${esc(videoSite(v.url))}</span></a>`).join('')}</div></div>` : ''}
       <div class="card" style="white-space:pre-wrap;line-height:1.55;font-size:14px">${esc(text).replace(/^([^•\n][^\n]{0,40}:)/gm, '<b>$1</b>')}</div>
-      <button class="btn sm full" style="margin-top:10px" id="sgAgain">Оновити поради${videos.length ? '' : ' і знайти відео'}</button>`;
+      <button class="btn pri full" style="margin-top:10px" id="sgCheck">${I.cam} Перевірити, як я зберігаю (фото або відео)</button>
+      <button class="btn sm full" style="margin-top:8px" id="sgAgain">Оновити поради${videos.length ? '' : ' і знайти відео'}</button>`;
     $('#sgAgain', s.el).onclick = () => { s.close(); storageSheet(itemById(it.id), true); };
+    $('#sgCheck', s.el).onclick = () => checkStorageFlow(itemById(it.id));
   };
   if (it.storageGuide && !again) return show(it.storageGuide, it.storageVideos || []);
   box.innerHTML = loading('Макс складає поради й шукає відео…') + '<div class="sub" style="text-align:center">Це може зайняти до хвилини</div>';
@@ -354,6 +391,8 @@ function itemSheet(it) {
            <div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
     </div>
     <button class="btn full" style="margin-top:10px" id="howStore">${it.storageGuide ? 'Як зберігати — поради Макса' : 'Як зберігати — запитати Макса'}</button>
+    <button class="btn sm full" style="margin-top:8px" id="chkStore">${I.cam} Чи правильно я зберігаю? (фото/відео)</button>
+    ${it.storageCheck ? `<div class="sub" style="margin-top:6px;text-align:center">Остання перевірка ${esc(it.storageCheck.date)}: <b>${esc(it.storageCheck.verdict)}</b></div>` : ''}
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
     ${setBlock(it)}
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
@@ -405,6 +444,7 @@ function itemSheet(it) {
   };
   $('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); };
   $('#howStore', s.el).onclick = () => storageSheet(itemById(it.id));
+  $('#chkStore', s.el).onclick = () => checkStorageFlow(itemById(it.id));
   s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
   $('#toSet', s.el).onclick = () => { s.close(); pickSetItems(it); };
   $('#leaveSet', s.el) && ($('#leaveSet', s.el).onclick = async () => { await leaveSet(it); s.close(); itemSheet(itemById(it.id)); render(); });

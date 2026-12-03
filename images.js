@@ -121,3 +121,28 @@ export async function downloadImage(url) {
   }
   throw new Error('Фото з сайту не скачалось');
 }
+
+// Відео → кілька кадрів (Claude дивиться на фото, не на відео). Беремо n рівномірних кадрів.
+export async function videoFrames(file, n = 5, maxSide = 1280) {
+  const url = URL.createObjectURL(file);
+  const v = document.createElement('video');
+  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  try {
+    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('Не вдалося відкрити відео')); });
+    const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
+    const k = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+    const c = document.createElement('canvas');
+    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
+    const ctx = c.getContext('2d');
+    const frames = [];
+    for (let i = 0; i < n; i++) {
+      v.currentTime = Math.min(dur - 0.05, (dur * (i + 0.5)) / n);
+      await new Promise((res) => { v.onseeked = res; setTimeout(res, 3000); });
+      ctx.drawImage(v, 0, 0, c.width, c.height);
+      frames.push(c.toDataURL('image/jpeg', 0.85));
+    }
+    return frames;
+  } finally {
+    URL.revokeObjectURL(url);
+  }
+}
