@@ -269,7 +269,9 @@ function itemSheet(it) {
   if (!it) return;
   const s = sheet(`<div id="phbox"><img class="preview" src="${esc(it.img || NOPHOTO)}" alt="" onerror="this.src='${NOPHOTO}'"></div>
     <button class="btn sm full" style="margin-top:8px" id="newph">${I.clip} ${it.img ? 'Змінити фото' : 'Додати фото'}</button>
+    ${(it.labels?.length || it.siteImg) ? `<div class="thumbs">${[it.siteImg, ...(it.labels || [])].filter(Boolean).map((p) => `<img src="${esc(p)}" alt="" data-big="1">`).join('')}</div>` : ''}
     <div class="h" style="font-size:19px">${esc(it.name)}</div>
+    ${it.url ? `<a class="sub" href="${esc(it.url)}" target="_blank" rel="noopener" style="display:block;margin-top:4px">Відкрити на сайті →</a>` : ''}
     <div class="sub">${esc(it.category)} · вдягав ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
     <div class="card">
       <div class="line"><span>Зберігати</span><b>${esc(it.storage || '—')}</b></div>
@@ -283,6 +285,7 @@ function itemSheet(it) {
     <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Образи з нею</button></div>
     <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
+  s.el.querySelectorAll('[data-big]').forEach((im) => (im.onclick = () => sheet(`<img class="preview" src="${im.src}" alt="" style="aspect-ratio:auto">`)));
   $('#newph', s.el).onclick = async () => {
     const [file] = await pickFiles();
     if (!file) return;
@@ -328,7 +331,7 @@ async function addItemFlow() {
   $('#ln', s.el).onclick = () => { s.close(); addFromLink(); };
 }
 
-async function addFromPhoto(file, extra = {}) {
+async function addFromPhoto(file, extra = {}, labels = []) {
   const s = sheet(`<div id="st">${loading('Вирізаю фон…')}</div>`);
   const st = $('#st', s.el);
   let img;
@@ -344,12 +347,51 @@ async function addFromPhoto(file, extra = {}) {
   let err = '';
   try { d = { ...d, ...(await ai.recognizeItem(img)), ...extra }; } catch (e) { err = errBox(e); }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${err}
+    <div class="card"><b>Бірка</b> <span class="sub">(необов'язково)</span>
+      <div class="sub" style="margin-top:4px">Сфотографуй бірку чи етикетку — при додаванні Макс прочитає розмір і склад та знайде цю річ в інтернеті.</div>
+      <div class="thumbs" id="lbl"></div>
+      <button class="btn sm full" style="margin-top:8px" id="addLbl">${I.clip} Додати фото бірки</button></div>
     <div class="sub" style="margin-top:10px">Перевір і за потреби виправ:</div>${itemForm(d)}
     <div class="btns"><button class="btn" id="cancel">Скасувати</button><button class="btn pri" id="ok">Додати в гардероб</button></div>`;
+  const showLbl = () => { $('#lbl', s.el).innerHTML = labels.map((p) => `<img src="${p}" alt="">`).join(''); };
+  showLbl();
+  $('#addLbl', s.el).onclick = async () => {
+    const files = await pickFiles({ multiple: true });
+    for (const f of files.slice(0, 3)) labels.push(await fileToJpeg(f, 1600, 0.9));
+    labels.splice(0, Math.max(0, labels.length - 3));
+    showLbl();
+  };
   return new Promise((resolve) => {
     $('#cancel', s.el).onclick = () => { s.close(); resolve(); };
     $('#ok', s.el).onclick = async () => {
-      await saveItem({ ...readForm(s.el, d), id: uid(), img, added: Date.now(), wears: 0, inWash: false });
+      let item = { ...readForm(s.el, d), storage: d.storage, care: d.care, style: d.style, warmth: d.warmth,
+        id: uid(), img, labels, added: Date.now(), wears: 0, inWash: false };
+      if (labels.length) {
+        st.innerHTML = `<img class="preview" src="${img}" alt="">${loading('Макс читає бірку й шукає річ в інтернеті…')}
+          <div class="sub" style="text-align:center">Це може зайняти до хвилини</div>`;
+        try {
+          const r = await ai.findByLabel({ img, labels, known: item });
+          const keep = (v) => v && String(v).trim() && !/^(невідомо|—|-|null)$/i.test(String(v).trim());
+          if (keep(r.brand)) item.brand = r.brand;
+          if (keep(r.size)) item.size = r.size;
+          if (keep(r.composition)) item.material = r.composition;
+          if (keep(r.model_code)) item.modelCode = r.model_code;
+          if (keep(r.care)) item.care = r.care;
+          if (r.found) {
+            if (keep(r.name)) item.name = r.name;
+            if (keep(r.price) && !item.price) item.price = r.price;
+            if (keep(r.url)) item.url = r.url;
+            if (keep(r.image_url)) { try { item.siteImg = await downloadImage(r.image_url); } catch { item.siteImg = r.image_url; } }
+            toast('Знайшов цю річ в інтернеті — додав посилання');
+          } else {
+            toast('В інтернеті не знайшов — зберіг дані з бірки');
+          }
+        } catch (e) {
+          console.warn(e);
+          toast('Пошук не вдався — зберіг річ без нього');
+        }
+      }
+      await saveItem(item);
       s.close(); toast('Додано в гардероб'); render(); resolve();
     };
   });
@@ -438,7 +480,7 @@ async function shopEvaluate(price, note) {
   res.innerHTML = `<div class="card">${loading('Макс оцінює й шукає дешевше…')}<div class="sub" style="text-align:center">Це може зайняти до хвилини</div></div>`;
   try {
     const r = await ai.evaluateShopItem({ profile: state.profile, items: state.items, photos: shopPhotos, price, note });
-    showShopResult(r, shopPhotos[0], price);
+    showShopResult(r, shopPhotos[0], price, shopPhotos.slice(1));
     const hist = (await kv.get('shop_history')) || [];
     hist.unshift({ date: today(), thumb: await shrink(shopPhotos[0]), photo: await fileToJpeg(await (await fetch(shopPhotos[0])).blob(), 1800, 0.9), price, r });
     await kv.set('shop_history', hist.slice(0, 30));
@@ -451,14 +493,14 @@ async function shrink(dataUrl) {
 }
 
 // Результат оцінки + кнопка «Додати в гардероб» (перше фото, фон вирізається автоматично).
-function showShopResult(r, photo, price) {
+function showShopResult(r, photo, price, labels) {
   const res = $('#res');
   res.innerHTML = shopResult(r) + (photo ? `<button class="btn pri full" style="margin-top:12px" id="toWardrobe">+ Додати в гардероб</button>
     <div class="sub" style="text-align:center;margin-top:6px">Купив або вже маєш — річ одразу з'явиться в гардеробі</div>` : '');
   const b = $('#toWardrobe');
   if (b) b.onclick = async () => {
     const blob = await (await fetch(photo)).blob();
-    await addFromPhoto(blob, price ? { price } : {});
+    await addFromPhoto(blob, price ? { price } : {}, [...(labels || [])]);
   };
 }
 
