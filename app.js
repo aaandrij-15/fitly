@@ -265,27 +265,73 @@ function readSeasons(el) {
 }
 document.addEventListener('click', (e) => { const b = e.target.closest('[data-season]'); if (b) b.classList.toggle('on'); });
 
-function itemForm(d) {
-  return `<label class="f">Назва</label><input id="f_name" value="${esc(d.name)}">
-    <label class="f">Розділ</label><select id="f_cat">${ai.CATEGORIES.map((c) => `<option ${c === d.category ? 'selected' : ''}>${c}</option>`).join('')}</select>
-    <div class="row"><div style="flex:1"><label class="f">Колір</label><input id="f_color" value="${esc(d.color)}"></div>
-      <div style="flex:1"><label class="f">Тканина</label><input id="f_mat" value="${esc(d.material)}"></div></div>
-    <label class="f">Коли носити (можна кілька)</label>
-    <div class="chips" style="flex-wrap:wrap;margin:0">${SEASONS.map((x) => `<button type="button" class="chip ${seasonsOf(d).includes(x) ? 'on' : ''}" data-season="${x}">${x}</button>`).join('')}</div>
-    <div class="row"><div style="flex:1"><label class="f">Утеплення</label><select id="f_ins">${INSULATION.map((x) => `<option ${x === (d.insulation || INSULATION[0]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
-      <div style="flex:1"><label class="f">Тканина за щільністю</label><select id="f_den">${DENSITY.map((x) => `<option ${x === (d.density || DENSITY[1]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
-    <div class="row"><div style="flex:1"><label class="f">Наскільки тепла</label><select id="f_warm">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === +(d.warmth || 3) ? 'selected' : ''}>${n} — ${WARMTH[n]}</option>`).join('')}</select></div>
-      <div style="flex:1"><label class="f">Довжина</label><select id="f_len">${LENGTHS.map((x) => `<option ${x === (d.length || LENGTHS[1]) ? 'selected' : ''}>${x}</option>`).join('')}</select></div></div>
-    <div class="row"><div style="flex:1"><label class="f">Посадка</label><select id="f_fit">${['oversize', 'звичайна', 'приталена/обтягуюча'].map((s) => `<option ${s === d.fit ? 'selected' : ''}>${s}</option>`).join('')}</select></div></div>
-    <div class="row"><div style="flex:1"><label class="f">Бренд</label><input id="f_brand" value="${esc(d.brand || '')}"></div>
-      <div style="flex:1"><label class="f">Розмір</label><input id="f_size" value="${esc(d.size || '')}"></div>
-      <div style="flex:1"><label class="f">Ціна</label><input id="f_price" value="${esc(d.price || '')}"></div></div>`;
+// Тип речі визначає, які поля показувати
+const ACC_TYPES = ['Годинник', 'Ланцюжок / прикраса', 'Браслет', 'Каблучка', 'Кепка / шапка', 'Окуляри', 'Ремінь', 'Сумка / рюкзак', 'Шарф / рукавиці', 'Інше'];
+const PERF_TIME = ['Будь-коли', 'День', 'Вечір'];
+const POWER = { 1: 'ледь чутний', 2: 'легкий', 3: 'середній', 4: 'сильний', 5: 'дуже сильний' };
+function kindOf(cat) {
+  if (cat === 'Аксесуари') return 'acc';
+  if (cat === 'Парфуми') return 'perf';
+  if (cat === 'Кросівки' || cat === 'Взуття') return 'shoes';
+  return 'clothes';
 }
+const opt = (list, cur, def) => list.map((x) => `<option ${x === (cur || def) ? 'selected' : ''}>${x}</option>`).join('');
+const field = (label, html, flex = 1) => `<div style="flex:${flex}"><label class="f">${label}</label>${html}</div>`;
+const inp = (id, v, ph = '') => `<input id="${id}" value="${esc(v || '')}" placeholder="${esc(ph)}">`;
+const seasonChips = (d, label) => `<label class="f">${label}</label>
+    <div class="chips" style="flex-wrap:wrap;margin:0">${SEASONS.map((x) => `<button type="button" class="chip ${seasonsOf(d).includes(x) ? 'on' : ''}" data-season="${x}">${x}</button>`).join('')}</div>`;
+const warmSel = (d, labels, title) => field(title, `<select id="f_warm">${[1, 2, 3, 4, 5].map((n) => `<option value="${n}" ${n === +(d.warmth || 3) ? 'selected' : ''}>${n} — ${labels[n]}</option>`).join('')}</select>`);
+
+function itemForm(d) {
+  return `<div class="itemform">${itemFormInner(d)}</div>`;
+}
+function itemFormInner(d) {
+  const k = kindOf(d.category);
+  const head = `<label class="f">Назва</label>${inp('f_name', d.name)}
+    <label class="f">Розділ</label><select id="f_cat">${ai.CATEGORIES.map((c) => `<option ${c === d.category ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
+  const shop = (sizeLabel) => `<div class="row">${field('Бренд', inp('f_brand', d.brand))}${field(sizeLabel, inp('f_size', d.size))}${field('Ціна', inp('f_price', d.price))}</div>`;
+  if (k === 'perf') return `${head}
+    <label class="f">Ноти аромату</label>${inp('f_mat', d.material, 'бергамот, кедр, ваніль')}
+    <div class="row">${field('Характер', inp('f_style', d.style, 'свіжий, деревний…'))}${field('Коли', `<select id="f_time">${opt(PERF_TIME, d.perfTime, PERF_TIME[0])}</select>`)}</div>
+    ${seasonChips(d, 'Сезон, коли найкраще звучить')}
+    <div class="row">${warmSel(d, POWER, 'Сила аромату')}</div>
+    ${shop("Об'єм, мл")}`;
+  if (k === 'acc') return `${head}
+    <div class="row">${field('Тип', `<select id="f_acc">${opt(ACC_TYPES, d.accType, ACC_TYPES[ACC_TYPES.length - 1])}</select>`)}${field('Колір', inp('f_color', d.color))}</div>
+    <div class="row">${field('Матеріал', inp('f_mat', d.material, 'сталь, шкіра…'))}${field('Стиль', inp('f_style', d.style, 'класика, спорт…'))}</div>
+    ${seasonChips(d, 'Коли носити (можна кілька)')}
+    ${shop('Модель / розмір')}`;
+  if (k === 'shoes') return `${head}
+    <div class="row">${field('Колір', inp('f_color', d.color))}${field('Матеріал', inp('f_mat', d.material, 'шкіра, замша, текстиль…'))}</div>
+    ${seasonChips(d, 'Коли носити (можна кілька)')}
+    <div class="row">${field('Утеплення', `<select id="f_ins">${opt(['Без утеплення', 'Утеплені', 'На хутрі'], d.insulation, 'Без утеплення')}</select>`)}${warmSel(d, WARMTH, 'Наскільки теплі')}</div>
+    ${shop('Розмір')}`;
+  return `${head}
+    <div class="row">${field('Колір', inp('f_color', d.color))}${field('Тканина', inp('f_mat', d.material))}</div>
+    ${seasonChips(d, 'Коли носити (можна кілька)')}
+    <div class="row">${field('Утеплення', `<select id="f_ins">${opt(INSULATION, d.insulation, INSULATION[0])}</select>`)}${field('Тканина за щільністю', `<select id="f_den">${opt(DENSITY, d.density, DENSITY[1])}</select>`)}</div>
+    <div class="row">${warmSel(d, WARMTH, 'Наскільки тепла')}${field('Довжина', `<select id="f_len">${opt(LENGTHS, d.length, LENGTHS[1])}</select>`)}</div>
+    <div class="row">${field('Посадка', `<select id="f_fit">${opt(['oversize', 'звичайна', 'приталена/обтягуюча'], d.fit, 'звичайна')}</select>`)}</div>
+    ${shop('Розмір')}`;
+}
+// Зміна розділу — перебудовуємо поля, не втрачаючи введене
+document.addEventListener('change', (e) => {
+  if (e.target.id !== 'f_cat') return;
+  const box = e.target.closest('.itemform');
+  if (!box) return;
+  const d = readForm(box, box._d || {});
+  box._d = d;
+  box.innerHTML = itemFormInner(d);
+});
 function readForm(el, d) {
-  return { ...d, name: $('#f_name', el).value.trim() || 'Річ', category: $('#f_cat', el).value, color: $('#f_color', el).value,
-    material: $('#f_mat', el).value, fit: $('#f_fit', el).value, ...readSeasons(el),
-    insulation: $('#f_ins', el).value, density: $('#f_den', el).value, warmth: +$('#f_warm', el).value, length: $('#f_len', el).value,
-    brand: $('#f_brand', el).value, size: $('#f_size', el).value, price: $('#f_price', el).value };
+  const v = (id) => { const x = $('#' + id, el); return x ? x.value : undefined; };
+  const out = { ...d, name: (v('f_name') || '').trim() || 'Річ', category: v('f_cat'), ...readSeasons(el) };
+  const map = { f_color: 'color', f_mat: 'material', f_fit: 'fit', f_ins: 'insulation', f_den: 'density', f_len: 'length',
+    f_brand: 'brand', f_size: 'size', f_price: 'price', f_style: 'style', f_acc: 'accType', f_time: 'perfTime' };
+  for (const [id, key] of Object.entries(map)) { const x = v(id); if (x !== undefined) out[key] = x; }
+  const w = v('f_warm'); if (w !== undefined) out.warmth = +w;
+  if (kindOf(out.category) !== 'clothes') { if (kindOf(out.category) !== 'shoes') out.insulation = ''; out.density = ''; out.length = ''; }
+  return out;
 }
 
 // Усі фото речі (головне + додаткові + фото з сайту), без повторів
@@ -368,6 +414,21 @@ function photoSheet(it, p, parent) {
   });
 }
 
+// Рядки опису речі в картці — свої для кожного типу
+function itemDetails(it) {
+  const L = (k, v) => (v ? `<div class="line"><span>${k}</span><b>${esc(v)}</b></div>` : '');
+  const seasons = seasonsOf(it).join(', ');
+  const k = kindOf(it.category);
+  if (k === 'perf') return L('Ноти', it.material) + L('Характер', it.style) + L('Сила', it.warmth ? `${it.warmth}/5 — ${POWER[it.warmth] || ''}` : '')
+    + L('Коли', [it.perfTime, seasons].filter(Boolean).join(' · ')) + L("Об'єм", it.size);
+  if (k === 'acc') return L('Тип', it.accType) + L('Матеріал', it.material) + L('Колір', it.color) + L('Стиль', it.style) + L('Коли носити', seasons) + L('Модель', it.size);
+  if (k === 'shoes') return L('Матеріал', it.material) + L('Коли носити', seasons)
+    + L('Утеплення', it.insulation && it.insulation !== 'Без утеплення' ? it.insulation : '') + L('Тепло', it.warmth ? `${it.warmth}/5` : '') + L('Розмір', it.size);
+  return L('Коли носити', seasons) + L('Утеплення', it.insulation && it.insulation !== INSULATION[0] ? it.insulation : '')
+    + L('Тканина', [it.material, it.density].filter(Boolean).join(' · ')) + L('Довжина · посадка', it.length ? `${it.length} · ${it.fit || '—'}` : '')
+    + L('Стиль · тепло', `${it.style || '—'} · ${it.warmth || '?'}/5`) + L('Розмір', it.size);
+}
+
 function itemSheet(it) {
   if (!it) return;
   const s = sheet(`<div id="phbox"><img class="preview" src="${esc(it.img || NOPHOTO)}" alt="" onerror="this.src='${NOPHOTO}'"></div>
@@ -375,23 +436,15 @@ function itemSheet(it) {
       <div class="thumbs">${gallery(it).map((p, i) => `<img src="${esc(p)}" alt="" data-ph="${i}" class="${p === it.img ? 'main' : ''}">`).join('')}</div>` : ''}
     <div class="btns" style="margin-top:8px"><button class="btn sm" id="newph">${I.clip} ${it.img ? 'Змінити' : 'Додати фото'}</button>
       <button class="btn sm" id="morph">+ Ще фото</button>
-      ${it.url ? '<button class="btn sm" id="sitePh">Фото з сайту</button>' : ''}</div>
+      <button class="btn sm" id="sitePh">${it.url ? 'Фото з сайту' : 'Фото з інтернету'}</button></div>
     ${it.labels?.length ? `<div class="sub" style="margin-top:8px">Бірка:</div><div class="thumbs">${it.labels.map((p) => `<img src="${esc(p)}" alt="" data-big="1">`).join('')}</div>` : ''}
     <div class="h" style="font-size:19px">${esc(it.name)}</div>
     ${it.url ? `<a class="sub" href="${esc(it.url)}" target="_blank" rel="noopener" style="display:block;margin-top:4px">Відкрити на сайті →</a>` : ''}
-    <div class="sub">${esc(it.category)} · вдягав ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
+    <div class="sub">${esc(it.category)}${it.accType ? ' · ' + esc(it.accType) : ''} · ${kindOf(it.category) === 'perf' ? 'використовував' : 'вдягав'} ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
     <div class="card">
       <div class="line"><span>Зберігати</span><b>${esc(it.storage || '—')}</b></div>
       <div class="line"><span>Догляд</span><b>${esc(it.care || '—')}</b></div>
-      ${it.category === 'Парфуми'
-        ? `<div class="line"><span>Ноти</span><b>${esc(it.material || '—')}</b></div>
-           <div class="line"><span>Характер · сила</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>
-           <div class="line"><span>Коли</span><b>${esc(seasonsOf(it).join(', ') || '—')}</b></div>`
-        : `<div class="line"><span>Коли носити</span><b>${esc(seasonsOf(it).join(', ') || '—')}</b></div>
-           ${it.insulation && it.insulation !== INSULATION[0] ? `<div class="line"><span>Утеплення</span><b>${esc(it.insulation)}</b></div>` : ''}
-           ${it.density ? `<div class="line"><span>Тканина</span><b>${esc(it.density)}</b></div>` : ''}
-           ${it.length ? `<div class="line"><span>Довжина · посадка</span><b>${esc(it.length)} · ${esc(it.fit || '—')}</b></div>` : ''}
-           <div class="line"><span>Стиль · тепло</span><b>${esc(it.style || '—')} · ${esc(it.warmth || '?')}/5</b></div>`}
+      ${itemDetails(it)}
     </div>
     <button class="btn full" style="margin-top:10px" id="howStore">${it.storageGuide ? 'Як зберігати — поради Макса' : 'Як зберігати — запитати Макса'}</button>
     <button class="btn sm full" style="margin-top:8px" id="chkStore">${I.cam} Чи правильно я зберігаю? (фото/відео)</button>
@@ -416,13 +469,14 @@ function itemSheet(it) {
     const b = $('#sitePh', s.el);
     b.disabled = true; b.innerHTML = '<span class="spin"></span>';
     try {
-      const urls = await ai.productPhotos(it.url);
-      const { photos, main } = await gatherProductPhotos(urls, (t) => (b.textContent = t.replace('…', '').slice(0, 22) + '…'));
+      const urls = it.url ? await ai.productPhotos(it.url).catch(() => []) : [];
+      let { photos, main } = await gatherProductPhotos(urls, (t) => (b.textContent = t.replace('…', '').slice(0, 22) + '…'));
+      if (!photos.length) ({ photos, main } = await gatherProductPhotos(await ai.productPhotosByName(it.name, it.brand), () => {}));
       if (!photos.length) throw new Error('Фото на сайті вже немає — товар, мабуть, зняли з продажу');
       await saveItem({ ...it, photos: [...gallery(it), ...photos], img: photos[main] });
       s.close(); itemSheet(itemById(it.id));
       toast('Додав фото з сайту, головним зробив фото без моделі');
-    } catch (e) { toast(e.message || 'Не вдалося'); b.disabled = false; b.textContent = 'Фото з сайту'; }
+    } catch (e) { toast(e.message || 'Не вдалося'); b.disabled = false; b.textContent = it.url ? 'Фото з сайту' : 'Фото з інтернету'; }
   });
   $('#newph', s.el).onclick = async () => {
     const [file] = await pickFiles();
@@ -611,8 +665,12 @@ async function addFromLink() {
     st.innerHTML = loading('Макс відкриває сторінку…');
     try {
       const d = await ai.itemFromLink(url);
-      const { photos, main } = await gatherProductPhotos([...(d.image_urls || []), d.image_url],
+      let { photos, main } = await gatherProductPhotos([...(d.image_urls || []), d.image_url],
         (t) => { st.innerHTML = loading(t); });
+      if (!photos.length && d.name) {
+        st.innerHTML = loading('Сайт не віддав фото — шукаю цю модель в інших магазинах…');
+        try { ({ photos, main } = await gatherProductPhotos(await ai.productPhotosByName(d.name, d.brand), (t) => { st.innerHTML = loading(t); })); } catch (e) { console.warn(e); }
+      }
       let idx = main;
       const draw = () => {
         st.innerHTML = `${photos.length ? `<img class="preview" style="margin-top:12px" src="${photos[idx]}" alt="">
