@@ -93,3 +93,6 @@ a{color:inherit}
 .seg .on{background:var(--card);font-weight:600}
 .sheet{position:relative}
 .sheet .x{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;background:var(--chip);font-size:15px;color:var(--muted);display:flex;align-items:center;justify-content:center;z-index:2}
+.row>*{min-width:0}
+input,select,textarea{min-width:0}
+.sheet{overflow-x:hidden}
