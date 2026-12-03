@@ -40,7 +40,7 @@ export async function ask({ system, content, schema, web = false, effort = 'medi
   if (schema) params.output_config.format = { type: 'json_schema', schema };
   if (web) {
     params.tools = [
-      { type: 'web_search_20260209', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', country: 'UA' } },
+      { type: 'web_search_20260209', name: 'web_search', max_uses: 6 },
       { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 4 },
     ];
   }
@@ -68,7 +68,7 @@ export function stylistSystem(profile, wardrobeText) {
   const p = profile || {};
   return `Ти — Макс, персональний стиліст ${p.name || 'користувача'}. Молодий, спортивний, зі смаком.
 Характер: дружній, з гумором, але справжній професіонал і чесний — якщо річ не пасує, кажеш прямо й пояснюєш чому. Коли треба — строгий.
-Мова: українська, просто, без води. Відповідай коротко, як у месенджері, якщо не просять розгорнуто.
+Мова: українська, просто, без води. Клієнт в Україні: шукаючи товари, бери українські магазини й ціни в гривнях. Відповідай коротко, як у месенджері, якщо не просять розгорнуто.
 
 Про клієнта:
 - Зріст: ${p.height || '?'} см, вага: ${p.weight || '?'} кг. Місто: ${p.city || '?'}.
@@ -224,7 +224,7 @@ export function chatStream({ profile, items, history, onText }) {
     system: stylistSystem(profile, wardrobeText(items)),
     messages: history,
     output_config: { effort: 'low' },
-    tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 4, user_location: { type: 'approximate', country: 'UA' } }],
+    tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 4 }],
     ...FALLBACK,
   });
   stream.on('text', (t) => onText(t));

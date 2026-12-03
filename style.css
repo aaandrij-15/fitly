@@ -96,3 +96,4 @@ a{color:inherit}
 .row>*{min-width:0}
 input,select,textarea{min-width:0}
 .sheet{overflow-x:hidden}
+.err{word-break:break-word;overflow-wrap:anywhere}
