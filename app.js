@@ -10,6 +10,9 @@ const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '
 const today = () => new Date().toLocaleDateString('sv-SE');
 const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
 const main = () => $('main');
+// Обличчя Макса: стандартне або своє з профілю
+let customMax = null;
+const maxFace = () => customMax || 'max.jpg';
 const NOPHOTO = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#EFECE6"/><text x="50" y="54" font-size="10" font-family="sans-serif" text-anchor="middle" fill="#7A766F">немає фото</text></svg>');
 // Фото, яке зникло з сайту магазину, замінюємо заглушкою
 document.addEventListener('error', (e) => { const t = e.target; if (t.tagName === 'IMG' && t.src !== NOPHOTO) t.src = NOPHOTO; }, true);
@@ -210,7 +213,7 @@ async function renderOutfits(force = false) {
       <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">Вдягаю</button></div>
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Підібрати заново</button>
     </div>
-    ${data.tip ? `<div class="tip"><div class="ava">M</div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
+    ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
   $('#next').onclick = () => { state.outfitIdx = (i + 1) % outs.length; renderOutfits(); };
   $('#regen').onclick = () => renderOutfits(true);
   $('#wear').onclick = async () => {
@@ -834,7 +837,7 @@ let chatBusy = false;
 async function viewChat() {
   const m = main();
   const msgs = (await kv.get('chat')) || [];
-  m.innerHTML = `<div class="between" style="padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="row"><div class="ava" style="width:42px;height:42px">M</div>
+  m.innerHTML = `<div class="between" style="padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="row"><div class="ava" style="width:42px;height:42px"><img src="${maxFace()}" alt="Макс"></div>
       <div><b>Макс</b><div class="sub" style="font-size:12px">твій стиліст</div></div></div>
       <button class="btn sm" id="clear">Нова розмова</button></div>
     <div class="msgs" id="msgs">${msgs.length ? '' : `<div class="msg st">Привіт! Я Макс, твій стиліст. Питай що завгодно: що вдягнути, що купити, як поєднати, які парфуми взяти. Можеш кинути фото.</div>`}
@@ -953,6 +956,9 @@ function openProfile() {
       <div class="row">${field('Звичайний розмір взуття', inp('p_shoe', p.shoeSize, '46'))}${field('Ширина / підйом стопи', inp('p_footNote', p.footNote, 'широка, високий підйом…'))}</div>
     </div>
     <label class="f">Мірки (заповнимо пізніше)</label><textarea id="p_meas" placeholder="Шия 41, груди 108, талія 88, плечі 50, рука 66, нога (внутр. шов) 88, стопа 29 см, взуття 45. Ідеально сідають: Zara L, Nike XL…">${esc(p.measurements)}</textarea>
+    <div class="card"><div class="row"><div class="ava" style="width:52px;height:52px"><img id="maxImg" src="${maxFace()}" alt=""></div>
+      <div style="flex:1"><b>Обличчя Макса</b><div class="sub">Можеш поставити будь-яке фото</div></div>
+      <button class="btn sm" id="maxBtn">Змінити</button></div></div>
     <label class="f">Завжди при мені (телефон, чохол, годинник…)</label>${inp('p_always', p.always, 'iPhone 17 Pro сріблястий, чорний шкіряний чохол')}
     <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>
     <div class="card"><b>Примірка на мені</b>
@@ -985,6 +991,14 @@ function openProfile() {
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
   };
   $('#exp', el).onclick = exportBackup;
+  $('#maxBtn', el).onclick = async () => {
+    const [f] = await pickFiles();
+    if (!f) return;
+    customMax = await fileToJpeg(f, 400, 0.9);
+    await kv.set('maxAvatar', customMax);
+    $('#maxImg', el).src = customMax;
+    toast('Нове обличчя Макса збережено');
+  };
   kv.get('tryonPhoto').then((p) => { if (p) $('#tryPh', el).innerHTML = `<img src="${p}" alt="">`; });
   $('#tryPhBtn', el).onclick = async () => {
     const [f] = await pickFiles();
@@ -1057,6 +1071,7 @@ async function saveShopPhotos() {
 // ---------- Старт ----------
 (async () => {
   await loadAll();
+  customMax = (await kv.get('maxAvatar')) || null;
   render();
   saveShopPhotos();
   if (!state.profile.name) openProfile();
