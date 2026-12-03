@@ -1435,7 +1435,14 @@ async function sendChat(text, imgs) {
     const final = await ai.chatStream({
       context: await chatContext(),
       profile: state.profile, items: state.items, history,
-      onText: (t) => { out += t; if (live.isConnected) { live.innerHTML = md(out); window.scrollTo(0, document.body.scrollHeight); } },
+      onText: (t) => {
+        out += t;
+        if (!live.isConnected) return;
+        // Прокручуємо за текстом, лише якщо ти внизу чату; гортаєш угору — не заважаємо
+        const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+        live.innerHTML = md(out);
+        if (nearBottom) window.scrollTo(0, document.documentElement.scrollHeight);
+      },
     });
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
     out = final.content.filter((b) => b.type === 'text').map((b) => b.text).join('') || out;
