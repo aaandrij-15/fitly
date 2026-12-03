@@ -123,26 +123,54 @@ export async function downloadImage(url) {
 }
 
 // Відео → кілька кадрів (Claude дивиться на фото, не на відео). Беремо n рівномірних кадрів.
+// iPhone (Safari) віддає чорні кадри, якщо відео жодного разу не «програвалось» і не стоїть у сторінці,
+// тому: ставимо відео в сторінку, коротко програємо, чекаємо справжній кадр і перевіряємо, що він не чорний.
+const tick = (ms) => new Promise((r) => setTimeout(r, ms));
+function isDark(ctx, w, h) {
+  const d = ctx.getImageData(0, 0, w, h).data;
+  let sum = 0, n = 0;
+  for (let i = 0; i < d.length; i += 4 * 97) { sum += d[i] + d[i + 1] + d[i + 2]; n++; }
+  return sum / (n * 3) < 8;
+}
+const waitFrame = (v) => new Promise((res) => {
+  if (v.requestVideoFrameCallback) { v.requestVideoFrameCallback(() => res()); setTimeout(res, 1500); }
+  else setTimeout(res, 350);
+});
+
 export async function videoFrames(file, n = 5, maxSide = 1280) {
   const url = URL.createObjectURL(file);
   const v = document.createElement('video');
-  v.muted = true; v.playsInline = true; v.preload = 'auto'; v.src = url;
+  v.muted = true; v.defaultMuted = true; v.playsInline = true; v.preload = 'auto';
+  v.setAttribute('playsinline', ''); v.setAttribute('muted', '');
+  v.style.cssText = 'position:fixed;left:0;top:0;width:2px;height:2px;opacity:0.01;pointer-events:none';
+  document.body.appendChild(v);
+  v.src = url;
   try {
-    await new Promise((res, rej) => { v.onloadedmetadata = res; v.onerror = () => rej(new Error('Не вдалося відкрити відео')); });
+    await new Promise((res, rej) => { v.onloadeddata = res; v.onerror = () => rej(new Error('Не вдалося відкрити відео')); setTimeout(res, 8000); });
+    try { await v.play(); await tick(150); v.pause(); } catch { /* без звуку дозволено, але якщо ні — пробуємо далі */ }
     const dur = isFinite(v.duration) && v.duration > 0 ? v.duration : 1;
-    const k = Math.min(1, maxSide / Math.max(v.videoWidth, v.videoHeight));
+    const k = Math.min(1, maxSide / Math.max(v.videoWidth || 1, v.videoHeight || 1));
     const c = document.createElement('canvas');
-    c.width = Math.round(v.videoWidth * k); c.height = Math.round(v.videoHeight * k);
-    const ctx = c.getContext('2d');
+    c.width = Math.round((v.videoWidth || 720) * k); c.height = Math.round((v.videoHeight || 1280) * k);
+    const ctx = c.getContext('2d', { willReadFrequently: true });
     const frames = [];
     for (let i = 0; i < n; i++) {
-      v.currentTime = Math.min(dur - 0.05, (dur * (i + 0.5)) / n);
+      v.currentTime = Math.min(dur - 0.1, (dur * (i + 0.5)) / n);
       await new Promise((res) => { v.onseeked = res; setTimeout(res, 3000); });
+      await waitFrame(v);
       ctx.drawImage(v, 0, 0, c.width, c.height);
+      if (isDark(ctx, c.width, c.height)) {
+        // ще одна спроба: коротко програти з цієї точки
+        try { await v.play(); await tick(250); v.pause(); await waitFrame(v); } catch { /* */ }
+        ctx.drawImage(v, 0, 0, c.width, c.height);
+        if (isDark(ctx, c.width, c.height)) continue;
+      }
       frames.push(c.toDataURL('image/jpeg', 0.85));
     }
+    if (!frames.length) throw new Error('Не вдалося взяти кадри з цього відео (iPhone інколи так робить з HDR-відео). Вибери замість нього 3–4 фото: спереду, боком, спиною — або зроби скріншоти з відео.');
     return frames;
   } finally {
+    v.pause(); v.removeAttribute('src'); v.load(); v.remove();
     URL.revokeObjectURL(url);
   }
 }
