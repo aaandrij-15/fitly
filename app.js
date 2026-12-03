@@ -301,8 +301,10 @@ function itemFormInner(d) {
     <div class="row">${field('Матеріал', inp('f_mat', d.material, 'сталь, шкіра…'))}${field('Стиль', inp('f_style', d.style, 'класика, спорт…'))}</div>
     ${seasonChips(d, 'Коли носити (можна кілька)')}
     ${shop('Модель / розмір')}`;
+  const fitSel = (list) => field('Як сидить на мені', `<select id="f_fitres">${opt(['—', ...list], d.fitResult, '—')}</select>`);
   if (k === 'shoes') return `${head}
     <div class="row">${field('Колір', inp('f_color', d.color))}${field('Матеріал', inp('f_mat', d.material, 'шкіра, замша, текстиль…'))}</div>
+    <div class="row">${field('Устілка, см', inp('f_insole', d.insole, '30.5'))}${fitSel(['Ідеально', 'Тісне / мале', 'Велике'])}</div>
     ${seasonChips(d, 'Коли носити (можна кілька)')}
     <div class="row">${field('Утеплення', `<select id="f_ins">${opt(['Без утеплення', 'Утеплені', 'На хутрі'], d.insulation, 'Без утеплення')}</select>`)}${warmSel(d, WARMTH, 'Наскільки теплі')}</div>
     ${shop('Розмір')}`;
@@ -312,6 +314,7 @@ function itemFormInner(d) {
     <div class="row">${field('Утеплення', `<select id="f_ins">${opt(INSULATION, d.insulation, INSULATION[0])}</select>`)}${field('Тканина за щільністю', `<select id="f_den">${opt(DENSITY, d.density, DENSITY[1])}</select>`)}</div>
     <div class="row">${warmSel(d, WARMTH, 'Наскільки тепла')}${field('Довжина', `<select id="f_len">${opt(LENGTHS, d.length, LENGTHS[1])}</select>`)}</div>
     <div class="row">${field('Посадка', `<select id="f_fit">${opt(['oversize', 'звичайна', 'приталена/обтягуюча'], d.fit, 'звичайна')}</select>`)}</div>
+    ${d.category === 'Штани і джинси' || d.category === 'Спорт' ? `<div class="row">${field('Внутр. шов, см', inp('f_inseam', d.inseam, '86 або L34'))}${fitSel(['Ідеально', 'Закороткі', 'Задовгі'])}</div>` : ''}
     ${shop('Розмір')}`;
 }
 // Зміна розділу — перебудовуємо поля, не втрачаючи введене
@@ -327,7 +330,8 @@ function readForm(el, d) {
   const v = (id) => { const x = $('#' + id, el); return x ? x.value : undefined; };
   const out = { ...d, name: (v('f_name') || '').trim() || 'Річ', category: v('f_cat'), ...readSeasons(el) };
   const map = { f_color: 'color', f_mat: 'material', f_fit: 'fit', f_ins: 'insulation', f_den: 'density', f_len: 'length',
-    f_brand: 'brand', f_size: 'size', f_price: 'price', f_style: 'style', f_acc: 'accType', f_time: 'perfTime' };
+    f_brand: 'brand', f_size: 'size', f_price: 'price', f_style: 'style', f_acc: 'accType', f_time: 'perfTime',
+    f_insole: 'insole', f_inseam: 'inseam', f_fitres: 'fitResult' };
   for (const [id, key] of Object.entries(map)) { const x = v(id); if (x !== undefined) out[key] = x; }
   const w = v('f_warm'); if (w !== undefined) out.warmth = +w;
   if (kindOf(out.category) !== 'clothes') { if (kindOf(out.category) !== 'shoes') out.insulation = ''; out.density = ''; out.length = ''; }
@@ -423,10 +427,12 @@ function itemDetails(it) {
     + L('Коли', [it.perfTime, seasons].filter(Boolean).join(' · ')) + L("Об'єм", it.size);
   if (k === 'acc') return L('Тип', it.accType) + L('Матеріал', it.material) + L('Колір', it.color) + L('Стиль', it.style) + L('Коли носити', seasons) + L('Модель', it.size);
   if (k === 'shoes') return L('Матеріал', it.material) + L('Коли носити', seasons)
-    + L('Утеплення', it.insulation && it.insulation !== 'Без утеплення' ? it.insulation : '') + L('Тепло', it.warmth ? `${it.warmth}/5` : '') + L('Розмір', it.size);
+    + L('Утеплення', it.insulation && it.insulation !== 'Без утеплення' ? it.insulation : '') + L('Тепло', it.warmth ? `${it.warmth}/5` : '') + L('Розмір', it.size)
+    + L('Устілка', it.insole ? it.insole + ' см' : '') + L('Як сидить', it.fitResult && it.fitResult !== '—' ? it.fitResult : '');
   return L('Коли носити', seasons) + L('Утеплення', it.insulation && it.insulation !== INSULATION[0] ? it.insulation : '')
     + L('Тканина', [it.material, it.density].filter(Boolean).join(' · ')) + L('Довжина · посадка', it.length ? `${it.length} · ${it.fit || '—'}` : '')
-    + L('Стиль · тепло', `${it.style || '—'} · ${it.warmth || '?'}/5`) + L('Розмір', it.size);
+    + L('Стиль · тепло', `${it.style || '—'} · ${it.warmth || '?'}/5`) + L('Розмір', it.size)
+    + L('Внутр. шов', it.inseam) + L('Як сидить', it.fitResult && it.fitResult !== '—' ? it.fitResult : '');
 }
 
 function itemSheet(it) {
@@ -908,6 +914,14 @@ function openProfile() {
     <label class="f">Місто (погода)</label><input id="p_city" value="${esc(p.city)}">
     <label class="f">Тепло / холод</label><textarea id="p_heat">${esc(p.heat)}</textarea>
     <label class="f">Улюблені стилі</label><div class="chips" id="p_sty" style="flex-wrap:wrap">${STY.map((x) => `<button class="chip ${p.styles.includes(x) ? 'on' : ''}" data-s="${x}">${x}</button>`).join('')}</div>
+    <div class="card"><b>Найважливіше: довжина ніг і стопа</b>
+      <div class="sub" style="margin-top:4px">Макс перевіряє це в першу чергу для штанів, джинсів (особливо широких) і взуття. Можна заповнити пізніше.</div>
+      <div class="row">${field('Нога по внутр. шву, см', `<input id="p_inseam" type="number" step="0.5" value="${esc(p.inseam || '')}" placeholder="90">`)}
+        ${field('Штани від пояса до підлоги, см', `<input id="p_outseam" type="number" step="0.5" value="${esc(p.outseam || '')}" placeholder="115">`)}</div>
+      <div class="row">${field('Довжина стопи, см', `<input id="p_foot" type="number" step="0.1" value="${esc(p.footLen || '')}" placeholder="29.5">`)}
+        ${field('Устілка, що підходить, см', inp('p_insole', p.insole, '30.5–31'))}</div>
+      <div class="row">${field('Звичайний розмір взуття', inp('p_shoe', p.shoeSize, '46'))}${field('Ширина / підйом стопи', inp('p_footNote', p.footNote, 'широка, високий підйом…'))}</div>
+    </div>
     <label class="f">Мірки (заповнимо пізніше)</label><textarea id="p_meas" placeholder="Шия 41, груди 108, талія 88, плечі 50, рука 66, нога (внутр. шов) 88, стопа 29 см, взуття 45. Ідеально сідають: Zara L, Nike XL…">${esc(p.measurements)}</textarea>
     <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>
     <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни образів, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
@@ -940,6 +954,8 @@ function openProfile() {
     Object.assign(p, {
       name: $('#p_name', el).value.trim(), height: +$('#p_h', el).value || '', weight: +$('#p_w', el).value || '',
       city: $('#p_city', el).value.trim() || 'Львів', heat: $('#p_heat', el).value, measurements: $('#p_meas', el).value,
+      inseam: $('#p_inseam', el).value, outseam: $('#p_outseam', el).value, footLen: $('#p_foot', el).value,
+      insole: $('#p_insole', el).value.trim(), shoeSize: $('#p_shoe', el).value.trim(), footNote: $('#p_footNote', el).value.trim(),
       notes: $('#p_notes', el).value, styles: [...el.querySelectorAll('#p_sty .on')].map((b) => b.dataset.s),
     });
     await saveProfile();
