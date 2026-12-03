@@ -28,14 +28,18 @@ function sheet(html) {
   return { el: bg.firstElementChild, close };
 }
 
-function pickFiles({ multiple = false, capture = false } = {}) {
+// На iPhone поле вибору файлу має бути в сторінці, інакше Safari «губить» вибраний файл.
+function pickFiles({ multiple = false, capture = false, accept = 'image/*' } = {}) {
   return new Promise((resolve) => {
     const inp = document.createElement('input');
     inp.type = 'file';
-    inp.accept = 'image/*';
+    inp.accept = accept;
     inp.multiple = multiple;
     if (capture) inp.capture = 'environment';
-    inp.onchange = () => resolve([...inp.files]);
+    inp.style.cssText = 'position:fixed;left:-1000px;top:0;opacity:0';
+    document.body.appendChild(inp);
+    inp.addEventListener('change', () => { resolve([...inp.files]); inp.remove(); }, { once: true });
+    inp.addEventListener('cancel', () => { resolve([]); inp.remove(); }, { once: true });
     inp.click();
   });
 }
@@ -582,21 +586,21 @@ async function exportBackup() {
 }
 
 async function importBackup() {
-  const inp = document.createElement('input');
-  inp.type = 'file'; inp.accept = 'application/json';
-  inp.onchange = async () => {
-    try {
-      const d = JSON.parse(await inp.files[0].text());
-      if (!confirm(`Відновити ${d.items?.length || 0} речей? Поточні дані з такими самими речами буде замінено.`)) return;
-      for (const it of d.items || []) await db.put('items', it);
-      for (const x of d.diary || []) await db.put('diary', x);
-      if (d.profile) await kv.set('profile', d.profile);
-      if (d.chat) await kv.set('chat', d.chat);
-      if (d.shop) await kv.set('shop_history', d.shop);
-      await loadAll(); render(); toast('Відновлено');
-    } catch { toast('Не вдалося прочитати файл'); }
-  };
-  inp.click();
+  const [file] = await pickFiles({ accept: '.json,application/json,text/plain' });
+  if (!file) return;
+  try {
+    const d = JSON.parse(await file.text());
+    for (const it of d.items || []) await db.put('items', it);
+    for (const x of d.diary || []) await db.put('diary', x);
+    if (d.profile) await kv.set('profile', { ...(await kv.get('profile')), ...d.profile });
+    if (d.chat) await kv.set('chat', d.chat);
+    if (d.shop) await kv.set('shop_history', d.shop);
+    document.querySelectorAll('.sheet-bg').forEach((x) => x.remove());
+    await loadAll(); render();
+    toast(`Відновлено: профіль${d.items?.length ? ` і ${d.items.length} речей` : ''}`);
+  } catch (e) {
+    toast('Не вдалося прочитати файл: ' + (e.message || e));
+  }
 }
 
 // ---------- Старт ----------
