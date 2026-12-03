@@ -1264,6 +1264,27 @@ async function enablePush(out) {
   } catch (e) { out.innerHTML = errBox(e); }
 }
 
+// Повний перегляд збереженого аналізу
+function analysisHtml(kind, r) {
+  const L = (t, a) => (a?.length ? `<div style="margin-top:10px"><b>${t}</b>${a.map((x) => `<div class="sub" style="color:var(--ink);margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : '');
+  if (kind === 'body') return `<div class="card"><b>${esc(r.body_type)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.summary)}</div>
+    ${L('Що підкреслювати', r.strengths)}${L('Що пасує найбільше', r.best)}${L('Чого уникати', r.avoid)}
+    <div style="margin-top:10px"><b>Довжина під твій зріст</b><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.length_tips)}</div></div></div>`;
+  return `<div class="card"><b>${esc(r.face_shape)} · ${esc(r.color_type)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.summary)}</div>
+    ${L('Кольори біля обличчя', r.best_colors)}${L('Краще уникати', r.avoid_colors)}</div>
+    ${r.hairstyles.map((h) => `<div class="card"><b>${esc(h.name)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(h.why)}</div>
+      <div class="sub" style="margin-top:6px"><b>Сказати барберу:</b> ${esc(h.barber)}</div></div>`).join('')}
+    <div class="card"><b>Борода</b><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.beard)}</div>
+      <div style="margin-top:10px"><b>Окуляри</b></div><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.glasses)}</div></div>`;
+}
+function showAnalysis(kind) {
+  const p = state.profile;
+  const r = kind === 'body' ? p.bodyResult : p.faceResult;
+  const text = kind === 'body' ? p.bodyAnalysis : p.faceAnalysis;
+  sheet(`<div class="h" style="margin-top:0">${kind === 'body' ? 'Мій аналіз фігури' : 'Мій аналіз обличчя'}</div>
+    ${r ? analysisHtml(kind, r) : `<div class="card" style="white-space:pre-wrap;line-height:1.55;font-size:14px">${esc(text || '').replace(/\. (Пасує|Уникати|Довжини|Колоротип|Кольори біля обличчя|Зачіски|Борода|Окуляри):/g, '.\n\n<b>$1:</b>')}</div>`}`);
+}
+
 // ---------- Аналіз фігури / обличчя ----------
 async function analysisFlow(kind) {
   const body = kind === 'body';
@@ -1289,12 +1310,14 @@ async function analysisFlow(kind) {
       const L = (t, a) => (a?.length ? `<div style="margin-top:10px"><b>${t}</b>${a.map((x) => `<div class="sub" style="color:var(--ink);margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : '');
       if (body) {
         const r = await ai.analyzeBody({ profile: p, frames });
+        p.bodyResult = r;
         p.bodyAnalysis = `${r.body_type}. ${r.summary} Пасує: ${r.best.join('; ')}. Уникати: ${r.avoid.join('; ')}. Довжини: ${r.length_tips}`;
         res.innerHTML = `<div class="card"><b>${esc(r.body_type)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.summary)}</div>
           ${L('Що підкреслювати', r.strengths)}${L('Що пасує найбільше', r.best)}${L('Чого уникати', r.avoid)}
           <div style="margin-top:10px"><b>Довжина під твій зріст</b><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.length_tips)}</div></div></div>`;
       } else {
         const r = await ai.analyzeFace({ profile: p, frames });
+        p.faceResult = r;
         p.faceAnalysis = `Форма обличчя: ${r.face_shape}. Колоротип: ${r.color_type}. Кольори біля обличчя: ${r.best_colors.join(', ')}; уникати: ${r.avoid_colors.join(', ')}. Зачіски: ${r.hairstyles.map((h) => h.name).join(', ')}. Борода: ${r.beard}. Окуляри: ${r.glasses}.`;
         res.innerHTML = `<div class="card"><b>${esc(r.face_shape)} · ${esc(r.color_type)}</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.summary)}</div>
           ${L('Кольори біля обличчя', r.best_colors)}${L('Краще уникати', r.avoid_colors)}</div>
@@ -1395,8 +1418,7 @@ function openProfile() {
     <div class="card"><b>Аналіз фігури й обличчя</b>
       <div class="sub" style="margin-top:4px">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
       <div class="btns"><button class="btn sm" id="anBody">Фігура</button><button class="btn sm" id="anFace">Обличчя й зачіска</button></div>
-      ${p.bodyAnalysis ? `<div class="sub" style="margin-top:8px;color:var(--ink)"><b>Фігура:</b> ${esc(p.bodyAnalysis.slice(0, 160))}…</div>` : ''}
-      ${p.faceAnalysis ? `<div class="sub" style="margin-top:6px;color:var(--ink)"><b>Обличчя:</b> ${esc(p.faceAnalysis.slice(0, 160))}…</div>` : ''}</div>
+      ${p.bodyAnalysis || p.faceAnalysis ? `<div class="btns">${p.bodyAnalysis ? '<button class="btn sm" id="seeBody">Мій аналіз фігури</button>' : ''}${p.faceAnalysis ? '<button class="btn sm" id="seeFace">Мій аналіз обличчя</button>' : ''}</div>` : ''}</div>
     <div class="card"><b>Ранкове сповіщення о 7:00</b>
       <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати образи». Працює, коли FITLY додана на екран «Додому».</div>
       <button class="btn full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div></div>
@@ -1424,6 +1446,8 @@ function openProfile() {
   renderCloud($('#cloudCard', el));
   $('#pushBtn', el).onclick = () => enablePush($('#pushOut', el));
   $('#anBody', el).onclick = () => analysisFlow('body');
+  $('#seeBody', el) && ($('#seeBody', el).onclick = () => showAnalysis('body'));
+  $('#seeFace', el) && ($('#seeFace', el).onclick = () => showAnalysis('face'));
   $('#anFace', el).onclick = () => analysisFlow('face');
   $('#swipeBtn', el).onclick = () => { s.close(); swipeSheet(); };
   $('#maxBtn', el).onclick = async () => {
