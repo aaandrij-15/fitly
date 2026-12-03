@@ -1403,6 +1403,7 @@ function openProfile() {
       <div style="flex:1"><b>Обличчя Макса</b><div class="sub">Можеш поставити будь-яке фото</div></div>
       <button class="btn sm" id="maxBtn">Змінити</button></div></div>
     <label class="f">Завжди при мені (телефон, чохол, годинник…)</label>${inp('p_always', p.always, 'iPhone 17 Pro сріблястий, чорний шкіряний чохол')}
+    <label class="f">Що я люблю, навіть якщо Макс радить інакше</label><textarea id="p_firm" placeholder="Напр.: люблю обтягуючі футболки й кофти — підкреслюють м'язи">${esc(p.firmLikes || '')}</textarea>
     <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>
     <div class="card"><b>Примірка на мені</b>
       <div class="sub" style="margin-top:4px">Сфотографуйся прямо, на весь зріст або до пояса, руки вздовж тіла, у простому одязі. Безкоштовно; зберігається тільки на телефоні.</div>
@@ -1477,6 +1478,7 @@ function openProfile() {
       inseam: $('#p_inseam', el).value, outseam: $('#p_outseam', el).value, footLen: $('#p_foot', el).value,
       insole: $('#p_insole', el).value.trim(), shoeSize: $('#p_shoe', el).value.trim(), footNote: $('#p_footNote', el).value.trim(),
       always: $('#p_always', el).value.trim(),
+      firmLikes: $('#p_firm', el).value.trim(),
       notes: $('#p_notes', el).value, styles: [...el.querySelectorAll('#p_sty .on')].map((b) => b.dataset.s),
     });
     await saveProfile();
