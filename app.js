@@ -291,21 +291,26 @@ function gallery(it) {
   return [...new Set([it.img, ...(it.photos || []), it.siteImg].filter(Boolean))];
 }
 
+const videoSite = (u) => (/tiktok\./i.test(u) ? 'TikTok' : /youtu\.?be/i.test(u) ? 'YouTube' : /instagram\./i.test(u) ? 'Instagram' : (u.match(/^https?:\/\/([^/]+)/) || [])[1] || '');
+
 // Поради щодо зберігання: генеруються один раз і зберігаються в речі
 async function storageSheet(it, again = false) {
   const s = sheet(`<div class="h" style="margin-top:0">Як зберігати</div><div class="sub">${esc(it.name)}</div><div id="sg"></div>`);
   const box = $('#sg', s.el);
-  const show = (text) => {
-    box.innerHTML = `<div class="card" style="white-space:pre-wrap;line-height:1.55;font-size:14px">${esc(text).replace(/^([^•\n][^\n]{0,40}:)/gm, '<b>$1</b>')}</div>
-      <button class="btn sm full" style="margin-top:10px" id="sgAgain">Оновити поради</button>`;
+  const show = (text, videos = []) => {
+    box.innerHTML = `${videos.length ? `<div class="card"><b>Як скласти — відео</b>
+        <div class="list" style="margin-top:6px">${videos.map((v) => `<a href="${esc(v.url)}" target="_blank" rel="noopener">▶ ${esc(v.title || v.url)}
+          <span class="sub" style="display:block;font-size:11.5px">${esc(videoSite(v.url))}</span></a>`).join('')}</div></div>` : ''}
+      <div class="card" style="white-space:pre-wrap;line-height:1.55;font-size:14px">${esc(text).replace(/^([^•\n][^\n]{0,40}:)/gm, '<b>$1</b>')}</div>
+      <button class="btn sm full" style="margin-top:10px" id="sgAgain">Оновити поради${videos.length ? '' : ' і знайти відео'}</button>`;
     $('#sgAgain', s.el).onclick = () => { s.close(); storageSheet(itemById(it.id), true); };
   };
-  if (it.storageGuide && !again) return show(it.storageGuide);
-  box.innerHTML = loading('Макс складає поради…');
+  if (it.storageGuide && !again) return show(it.storageGuide, it.storageVideos || []);
+  box.innerHTML = loading('Макс складає поради й шукає відео…') + '<div class="sub" style="text-align:center">Це може зайняти до хвилини</div>';
   try {
-    const text = (await ai.storageGuide(it)).trim();
-    await saveItem({ ...itemById(it.id), storageGuide: text });
-    show(text);
+    const r = await ai.storageGuide(it);
+    await saveItem({ ...itemById(it.id), storageGuide: r.guide, storageVideos: r.videos, storageFold: r.fold });
+    show(r.guide, r.videos);
   } catch (e) { box.innerHTML = errBox(e); }
 }
 
