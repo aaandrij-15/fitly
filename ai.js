@@ -81,6 +81,7 @@ export function stylistSystem(profile, wardrobeText) {
 - Теплова чутливість: ${p.heat || 'нормальна'}.
 - Улюблені стилі: ${(p.styles || []).join(', ') || 'ще вивчаємо'}.
 - Профіль стилю (з його скрінів і правок): ${p.styleProfile || 'ще не сформований'}.
+- Зі свайпів: подобалось — ${(p.swipeLikes || []).slice(-15).join('; ') || '—'}; не подобалось — ${(p.swipeDislikes || []).slice(-15).join('; ') || '—'}.
 - Додатково: ${p.notes || '—'}.
 - Завжди при ньому: ${p.always || 'не вказано'} (і речі з типом «Телефон / чохол» у гардеробі). Телефон у руці — частина образу: в образах коротко кажи, чи пасує телефон із чохлом до цього образу (колір, матеріал, стиль, метал аксесуарів) — до яких образів пасує більше, до яких менше; якщо часто не пасує — порадь, який чохол варто мати другим.
 
@@ -327,6 +328,29 @@ ${answers}
   });
 }
 
+// ---------- Свайпи «подобається / ні» ----------
+
+export async function swipeDeck({ profile, items }) {
+  return ask({
+    system: stylistSystem(profile, wardrobeText(items.filter((i) => !i.inWash))),
+    content: `Склади 10 РІЗНИХ образів з мого гардероба (id речей), щоб перевірити мій смак: різні стилі (streetwear, old money, casual, класика, спорт), різні поєднання кольорів, шари, oversize і по фігурі, сміливі й спокійні. Кожен образ має бути реальним і носибельним. Без повторів.`,
+    schema: { type: 'object', additionalProperties: false, required: ['cards'], properties: {
+      cards: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['title', 'style', 'item_ids', 'idea'], properties: {
+        title: { type: 'string' }, style: { type: 'string' }, item_ids: { type: 'array', items: { type: 'string' } },
+        idea: { type: 'string', description: 'Що перевіряє цей образ, коротко: напр. «тон у тон бежевий», «контраст чорне з білим», «oversize верх + вузький низ»' } } } } } },
+  });
+}
+
+export async function learnFromSwipes({ profile, liked, disliked }) {
+  const r = await ask({
+    system: stylistSystem(profile, ''),
+    content: `Я гортав образи. Сподобались: ${liked.join('; ') || 'нічого'}. Не сподобались: ${disliked.join('; ') || 'нічого'}.
+Онови мій профіль стилю: що мені подобається і що ні (кольори, силуети, стилі, поєднання). Врахуй попередній профіль. Від першої особи Макса, 3-5 речень.`,
+    schema: { type: 'object', additionalProperties: false, required: ['summary'], properties: { summary: { type: 'string' } } },
+  });
+  return r.summary;
+}
+
 // ---------- Образи на день ----------
 
 const OUTFITS_SCHEMA = {
@@ -353,14 +377,15 @@ const OUTFITS_SCHEMA = {
   },
 };
 
-export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent }) {
+export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge }) {
   const available = items.filter((i) => !i.inWash);
   return ask({
     system: stylistSystem(profile, wardrobeText(available)),
     content: `Підбери 3 образи на сьогодні ТІЛЬКИ з речей гардероба (бери їхні id).
 Погода: ${weather}
 Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
-Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.
+Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.${challenge ? `
+Активний челендж тижня (дотримуйся): ${challenge}.` : ''}
 Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ. Речі на байці/флісі — теплі, годяться і взимку. У спеку бери тонкі легкі тканини; щільну футболку — на прохолодніший день або коли не можна, щоб просвічувало.
 Аксесуари й парфуми з гардероба (розділи «Аксесуари», «Парфуми») можеш додавати в item_ids, а в extras коротко поясни, чому саме цей аромат і ці аксесуари, і чи пасує до образу телефон із чохлом.
 Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,

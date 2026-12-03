@@ -140,9 +140,15 @@ async function viewToday() {
     <div class="card" id="wx">${loading('Дивлюсь погоду…')}</div>
     <div class="chips" id="days">${DAY_TYPES.map((d) => `<button class="chip ${d === state.dayType ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}</button>`).join('')}</div>
     <div class="row sub">Пішки на вулиці: <input id="walk" type="number" min="0" max="120" value="${p.walkMin}" style="width:70px;padding:6px 8px"> хв</div>
+    <div id="chal"></div>
     <div id="outfits"></div>
     <div class="btns" style="margin-top:14px"><button class="btn" id="goDiary">Щоденник образів</button><button class="btn" id="goTrip">Зібрати валізу</button></div>`;
   $('#goDiary').onclick = diarySheet;
+  kv.get('challenge').then((c) => {
+    if (!c || c.until < today() || !$('#chal')) return;
+    $('#chal').innerHTML = `<div class="card"><div class="between"><b>Челендж до ${esc(c.until.slice(5).split('-').reverse().join('.'))}</b><button class="btn sm" id="chalX">✕</button></div><div class="sub" style="margin-top:4px;color:var(--ink)">${esc(c.text)}</div></div>`;
+    $('#chalX').onclick = async () => { await kv.set('challenge', null); $('#chal').innerHTML = ''; };
+  });
   $('#goTrip').onclick = tripsSheet;
 
   $('#days').onclick = (e) => {
@@ -187,7 +193,9 @@ async function renderOutfits(force = false) {
       try {
         const diary = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
         const recent = diary.map((d) => `${d.date}: ${d.ids.map((id) => itemById(id)?.name).filter(Boolean).join(', ')}`).join('; ');
+        const chal = await kv.get('challenge');
         data = await ai.dailyOutfits({
+          challenge: chal && chal.until >= today() ? chal.text : '',
           profile: state.profile, items: state.items,
           weather: state.weather ? weatherSummary(state.weather, state.place) : 'невідома',
           dayType: state.dayType, walkMin: state.profile.walkMin, recent,
@@ -1051,6 +1059,25 @@ function pickerSheet(kind) {
   };
 }
 
+// Швидкі запити до Макса: тренди, подарунок, челендж, фото
+const QUICK = [
+  ['Тренди сезону', 'Які чоловічі тренди цього сезону (пошукай в інтернеті свіжі)? Обери 3-5, які пасують саме мені, і скажи, як вписати їх у мій гардероб — що вже маю, а що варто докупити недорого.'],
+  ['Підібрати подарунок', 'Допоможи підібрати подарунок (одяг, аксесуар або парфум) для іншої людини. Спершу постав мені 3-4 короткі питання: кому, привід, бюджет, розмір/стиль людини.'],
+  ['Челендж тижня', 'Запропонуй мені стильний челендж на тиждень, щоб вийти із зони комфорту, але з моїм гардеробом (напр. «тиждень без чорного», «щодня один аксесуар»). Почни відповідь рядком «ЧЕЛЕНДЖ: <назва одним реченням>», далі коротко правила й ідеї образів на 2-3 дні.', () => saveChallengeFromChat()],
+  ['Як гарно вийти на фото', 'Дай поради, як мені гарно виглядати на фото (Instagram, на вулиці, у приміщенні): що вдягнути з мого гардероба, які кольори працюють у кадрі, пози з моїм зростом, світло.'],
+  ['Ревізія гардероба', 'Зроби ревізію мого гардероба: чого бракує (3-5 речей, які дадуть найбільше нових образів), що прибрати чи продати, що дістати під цей сезон.'],
+];
+
+async function saveChallengeFromChat() {
+  const msgs = (await kv.get('chat')) || [];
+  const last = msgs[msgs.length - 1];
+  const m = last?.role === 'assistant' && last.text.match(/ЧЕЛЕНДЖ:\s*(.+)/);
+  if (!m) return;
+  const until = new Date(Date.now() + 7 * 864e5).toLocaleDateString('sv-SE');
+  await kv.set('challenge', { text: m[1].trim(), until });
+  toast('Челендж збережено — Макс враховуватиме його в образах тиждень');
+}
+
 // ---------- СТИЛІСТ (чат) ----------
 let chatBusy = false;
 async function viewChat() {
@@ -1059,6 +1086,7 @@ async function viewChat() {
   m.innerHTML = `<div class="between" style="padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="row"><div class="ava" style="width:42px;height:42px"><img src="${maxFace()}" alt="Макс"></div>
       <div><b>Макс</b><div class="sub" style="font-size:12px">твій стиліст</div></div></div>
       <button class="btn sm" id="clear">Нова розмова</button></div>
+    <div class="chips" id="quick">${QUICK.map(([t], i) => `<button class="chip" data-q="${i}">${t}</button>`).join('')}</div>
     <div class="msgs" id="msgs">${msgs.length ? '' : `<div class="msg st">Привіт! Я Макс, твій стиліст. Питай що завгодно: що вдягнути, що купити, як поєднати, які парфуми взяти. Можеш кинути фото.</div>`}
       ${msgs.map(bubble).join('')}</div>
     <div class="composer"><button class="round" id="att" aria-label="Фото">${I.clip}</button>
@@ -1082,6 +1110,13 @@ async function viewChat() {
   $('#snd').onclick = send;
   $('#txt').onkeydown = (e) => { if (e.key === 'Enter') send(); };
   $('#mic').onclick = voice;
+  $('#quick').onclick = async (e) => {
+    const b = e.target.closest('[data-q]');
+    if (!b) return;
+    const [, text, after] = QUICK[+b.dataset.q];
+    await sendChat(text, []);
+    if (after) after();
+  };
 }
 
 function bubble(x) {
@@ -1152,6 +1187,55 @@ async function sendChat(text, imgs) {
   } finally { chatBusy = false; }
 }
 
+// ---------- Свайпи ----------
+async function swipeSheet() {
+  if (state.items.length < 4) return toast('Додай у гардероб хоча б 4 речі');
+  const s = sheet('<div class="h" style="margin-top:0">Подобається чи ні?</div><div class="sub">Свайпни вправо — подобається, вліво — ні</div><div id="sw"></div>');
+  const box = $('#sw', s.el);
+  box.innerHTML = loading('Макс складає образи з твого гардероба…');
+  let cards;
+  try { cards = (await ai.swipeDeck({ profile: state.profile, items: state.items })).cards.filter((c) => c.item_ids.some(itemById)); }
+  catch (e) { box.innerHTML = errBox(e); return; }
+  const liked = [], disliked = [];
+  let i = 0;
+  const show = () => {
+    if (i >= cards.length) return finish();
+    const c = cards[i];
+    box.innerHTML = `<div class="card" id="swCard" style="touch-action:pan-y;transition:transform .2s">
+        <div class="between"><b>${esc(c.title)}</b><span class="sub">${i + 1}/${cards.length}</span></div>
+        <div class="sub">${esc(c.style)}</div>
+        <div class="outfit">${c.item_ids.map(itemById).filter(Boolean).map((x) => `<img src="${x.img || NOPHOTO}" alt="">`).join('')}</div></div>
+      <div class="btns"><button class="btn" id="swNo" style="font-size:20px">✕</button><button class="btn pri" id="swYes" style="font-size:20px">♥</button></div>`;
+    const card = $('#swCard', s.el);
+    const vote = (yes) => {
+      (yes ? liked : disliked).push(`${c.title} (${c.idea})`);
+      card.style.transform = `translateX(${yes ? 120 : -120}%) rotate(${yes ? 12 : -12}deg)`;
+      i++; setTimeout(show, 180);
+    };
+    $('#swYes', s.el).onclick = () => vote(true);
+    $('#swNo', s.el).onclick = () => vote(false);
+    let x0 = null;
+    card.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; }, { passive: true });
+    card.addEventListener('touchmove', (e) => { if (x0 !== null) card.style.transform = `translateX(${e.touches[0].clientX - x0}px) rotate(${(e.touches[0].clientX - x0) / 20}deg)`; }, { passive: true });
+    card.addEventListener('touchend', (e) => {
+      const dx = e.changedTouches[0].clientX - x0; x0 = null;
+      if (Math.abs(dx) > 80) vote(dx > 0); else card.style.transform = '';
+    });
+  };
+  const finish = async () => {
+    box.innerHTML = loading('Макс оновлює твій профіль стилю…');
+    const p = state.profile;
+    p.swipeLikes = [...(p.swipeLikes || []), ...liked].slice(-40);
+    p.swipeDislikes = [...(p.swipeDislikes || []), ...disliked].slice(-40);
+    try { p.styleProfile = await ai.learnFromSwipes({ profile: p, liked, disliked }); } catch (e) { console.warn(e); }
+    await saveProfile();
+    box.innerHTML = `<div class="card"><b>Готово: ♥ ${liked.length} · ✕ ${disliked.length}</b><div class="sub" style="margin-top:6px;color:var(--ink)">${esc(p.styleProfile || '')}</div></div>
+      <button class="btn full" style="margin-top:10px" id="swMore">Ще раунд</button>`;
+    $('#swMore', s.el).onclick = () => { s.close(); swipeSheet(); };
+  };
+  show();
+}
+
 // ---------- ПРОФІЛЬ ----------
 function openProfile() {
   const p = state.profile;
@@ -1188,7 +1272,8 @@ function openProfile() {
       <input id="hfTok" type="password" placeholder="hf_…" value="${esc(getHfToken())}"></div>
     <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни образів, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
-      <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button></div>
+      <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
+      <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button></div>
     <label class="f">Тема</label><div class="seg" id="theme">${[['auto', 'Як у телефоні'], ['light', 'Світла'], ['dark', 'Темна']].map(([k, n]) => `<button data-t="${k}" class="${p.theme === k ? 'on' : ''}">${n}</button>`).join('')}</div>
     <div class="btns"><button class="btn" id="exp">Резервна копія</button><button class="btn" id="imp">Відновити</button></div>
     <button class="btn pri full" style="margin-top:14px" id="psave">Зберегти</button>`);
@@ -1210,6 +1295,7 @@ function openProfile() {
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
   };
   $('#exp', el).onclick = exportBackup;
+  $('#swipeBtn', el).onclick = () => { s.close(); swipeSheet(); };
   $('#maxBtn', el).onclick = async () => {
     const [f] = await pickFiles();
     if (!f) return;
