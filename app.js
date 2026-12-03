@@ -175,6 +175,15 @@ async function viewToday() {
   renderOutfits();
 }
 
+// Стрілки ← → на клавіатурі перемикають образи на екрані «Сьогодні»
+let outfitKeys = null;
+document.addEventListener('keydown', (e) => {
+  if (state.tab !== 'today' || !outfitKeys || document.querySelector('.sheet-bg')) return;
+  if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
+  if (e.key === 'ArrowRight') outfitKeys(1);
+  if (e.key === 'ArrowLeft') outfitKeys(-1);
+});
+
 async function renderOutfits(force = false) {
   const box = $('#outfits');
   if (!box) return;
@@ -215,25 +224,57 @@ async function renderOutfits(force = false) {
   const i = Math.min(state.outfitIdx, outs.length - 1);
   const o = outs[i];
   const imgs = (o?.item_ids || []).map(itemById).filter(Boolean);
-  box.innerHTML = `<div class="card">
+  const worn = await db.get('diary', today());
+  const sameAsWorn = worn && worn.ids.join() === imgs.map((x) => x.id).join();
+  box.innerHTML = `<div class="card" id="outCard" style="touch-action:pan-y">
       <div class="between"><b>Образ ${i + 1} з ${outs.length}</b><span class="sub">${esc(o?.style || '')}</span></div>
       <div style="font-weight:600;margin-top:6px">${esc(o?.title || '')}</div>
       <div class="outfit">${imgs.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:10px">${esc(o?.why || '')}</div>
       ${o?.extras ? `<div class="sub" style="margin-top:6px">+ ${esc(o.extras)}</div>` : ''}
       <div id="lookBox"></div>
-      <div class="dots">${outs.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
-      <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">Вдягаю</button></div>
+      <div class="row" style="justify-content:center;gap:14px;margin-top:10px">
+        <button class="btn sm" id="prevO" aria-label="Попередній" style="padding:4px 12px">‹</button>
+        <div class="dots" style="margin:0">${outs.map((_, k) => `<i class="${k === i ? 'on' : ''}"></i>`).join('')}</div>
+        <button class="btn sm" id="nextO" aria-label="Наступний" style="padding:4px 12px">›</button></div>
+      <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">${sameAsWorn ? '✓ Вдягнуто сьогодні' : worn ? 'Поміняти на цей' : 'Вдягаю'}</button></div>
+      ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">Сьогодні в щоденнику: «${esc(worn.title || 'інший образ')}»</div>` : ''}
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Підібрати заново</button>
     </div>
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
-  $('#next').onclick = () => { state.outfitIdx = (i + 1) % outs.length; renderOutfits(); };
+  const go = (d) => { state.outfitIdx = (i + d + outs.length) % outs.length; renderOutfits(); };
+  $('#next').onclick = () => go(1);
+  $('#nextO').onclick = () => go(1);
+  $('#prevO').onclick = () => go(-1);
+  // Свайпи вліво/вправо на телефоні
+  const card = $('#outCard');
+  let x0 = null, y0 = null;
+  card.addEventListener('touchstart', (e) => { x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; }, { passive: true });
+  card.addEventListener('touchend', (e) => {
+    if (x0 === null) return;
+    const dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+    x0 = null;
+    if (Math.abs(dx) > 60 && Math.abs(dx) > Math.abs(dy) * 1.5) go(dx < 0 ? 1 : -1);
+  });
+  outfitKeys = (d) => go(d);
   showLook(`look_${key}_${i}`, imgs, i === 0 && !!getHfToken());
   $('#regen').onclick = () => renderOutfits(true);
   $('#wear').onclick = async () => {
-    for (const it of imgs) { it.wears = (it.wears || 0) + 1; it.lastWorn = today(); await saveItem(it); }
-    await db.put('diary', { date: today(), ids: imgs.map((x) => x.id), title: o.title, dayType: state.dayType });
-    toast('Записав у щоденник. Гарного дня!');
+    if (sameAsWorn) return toast('Цей образ уже записаний на сьогодні');
+    const newIds = imgs.map((x) => x.id);
+    // Поміняв образ: знімаємо «вдягав» з речей попереднього, яких немає в новому
+    if (worn) for (const id of worn.ids) {
+      if (newIds.includes(id)) continue;
+      const it = itemById(id);
+      if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) });
+    }
+    for (const it of imgs) {
+      if (worn?.ids.includes(it.id)) continue;
+      await saveItem({ ...itemById(it.id), wears: (itemById(it.id).wears || 0) + 1, lastWorn: today() });
+    }
+    await db.put('diary', { ...(worn || {}), date: today(), ids: newIds, title: o.title, dayType: state.dayType });
+    toast(worn ? 'Поміняв образ у щоденнику' : 'Записав у щоденник. Гарного дня!');
+    renderOutfits();
   };
 }
 
