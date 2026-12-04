@@ -1075,6 +1075,9 @@ async function viewShop() {
   const m = main();
   const hist = (await kv.get('shop_history')) || [];
   m.innerHTML = `${header('Шопінг', 'Сфотографуй річ або встав посилання — Макс оцінить якість, розмір і знайде дешевше')}
+    <div class="card"><b>Що купити зараз</b>
+      <div class="sub" style="margin-top:4px">Макс знайде річ, яка найбільше потрібна твоєму гардеробу, з посиланнями там, де є твій розмір</div>
+      <button class="btn pri full" style="margin-top:10px" id="nextBuy">Знайти найпотрібнішу річ</button></div>
     <div class="card"><b>Повторити outfit / знайти річ з фото</b>
       <div class="sub" style="margin-top:4px">Скрін з TikTok, Instagram, Pinterest — Макс визначить кожну річ і дасть посилання, де купити таку саму</div>
       <button class="btn pri full" style="margin-top:10px" id="findLook">${I.cam} Повторити outfit</button></div>
@@ -1103,6 +1106,7 @@ async function viewShop() {
   $('#clr').onclick = () => { shopPhotos = []; state.shopUrl = ''; viewShop(); };
   $('#shopUrl').oninput = (e) => { state.shopUrl = e.target.value.trim(); };
   $('#findLook').onclick = () => findLookSheet();
+  $('#nextBuy').onclick = () => nextBuySheet();
   $('#eval').onclick = () => {
     const url = ($('#shopUrl').value || '').trim();
     if (!shopPhotos.length && !/^https?:\/\//.test(url)) return toast('Додай фото речі або встав посилання');
@@ -1162,6 +1166,58 @@ async function bagsSheet(onDone) {
     } catch (e) { $('#bgSt', s.el).innerHTML = errBox(e); }
   };
   $('#bgClear', s.el) && ($('#bgClear', s.el).onclick = async () => { p.bagStyle = ''; await kv.set('bagRefs', []); await saveProfile(); localStorage.setItem('fitly_bag', '0'); s.close(); toast('Очищено'); });
+}
+
+// ---------- Що купити зараз ----------
+function matchRow(mt, key) {
+  const ok = /^є/.test(mt.in_stock || '');
+  return `<div class="row" style="gap:10px;padding:10px 0;border-top:1px solid var(--line);margin-top:8px;align-items:flex-start">
+    <img src="${esc(mt.image_url || NOPHOTO)}" alt="" style="width:64px;height:64px;object-fit:cover;border-radius:10px;background:#fff;flex:none">
+    <div style="flex:1;min-width:0"><div style="font-size:14px"><b>${esc(mt.store || '')}</b> · ${esc(mt.name || '')}</div>
+      <div class="sub" style="font-size:12.5px">${esc(mt.price || '')}${mt.in_stock ? ` · <span class="${ok ? 'ok' : /немає/.test(mt.in_stock) ? 'bd' : 'wr'}">${esc(mt.in_stock)}</span>` : ''}</div>
+      ${mt.size_note ? `<div class="sub" style="font-size:12px">${esc(mt.size_note)}</div>` : ''}
+      <div class="row" style="gap:8px;margin-top:6px">${mt.url ? `<a class="btn sm" href="${esc(mt.url)}" target="_blank" rel="noopener">Купити тут →</a>` : ''}<button class="btn sm" data-wish="${key}">♡ В бажане</button></div></div></div>`;
+}
+async function addMatchToWish(mt, fallbackName) {
+  if (!mt.url) return toast('Немає посилання на цю річ');
+  const list = (await kv.get('wishlist')) || [];
+  let img = mt.image_url || '';
+  if (img) img = await downloadImage(img).catch(() => img);
+  const price = num(mt.price) || null;
+  list.unshift({ id: uid(), url: mt.url, name: `${mt.store || ''} ${mt.name || fallbackName}`.trim(), img, currency: 'грн',
+    history: price ? [{ date: today(), price }] : [], lastCheck: today(), fitNote: mt.size_note || '' });
+  await kv.set('wishlist', list);
+}
+
+async function nextBuySheet() {
+  const s = sheet(`<div class="h" style="margin-top:0">Що купити зараз</div>
+    <div class="sub">Макс подивиться на твій гардероб, сезон і стиль і знайде найпотрібнішу річ — там, де є твій розмір</div>
+    <div id="nbStores"></div>
+    <label class="f">Бюджет (необов'язково)</label><input id="nbBudget" placeholder="до 2500 грн">
+    <button class="btn pri full" style="margin-top:12px" id="nbGo">Знайти</button><div id="nbRes"></div>`);
+  storeChips($('#nbStores', s.el));
+  $('#nbGo', s.el).onclick = async () => {
+    const res = $('#nbRes', s.el);
+    const st = stopper();
+    res.innerHTML = `<div class="card">${loading('Макс аналізує гардероб і перевіряє розміри в магазинах…')}<div class="sub" style="text-align:center">1–2 хвилини</div>${st.html}</div>`;
+    st.bind(res);
+    try {
+      const month = new Date().getMonth();
+      const season = [11, 0, 1].includes(month) ? 'зима' : [2, 3, 4].includes(month) ? 'весна' : [5, 6, 7].includes(month) ? 'літо' : 'осінь';
+      const r = await ai.nextBuy({ signal: st.signal, profile: state.profile, items: state.items, stores: (await kv.get('favStores')) || [], budget: $('#nbBudget', s.el).value.trim(), season });
+      const picks = Array.isArray(r.picks) ? r.picks : [];
+      res.innerHTML = picks.map((p, a) => `<div class="card"><b>${a + 1}. ${esc(p.what)}</b>
+          <div class="sub" style="color:var(--ink);margin-top:4px">${esc(p.why || '')}</div>
+          ${p.size ? `<div class="sub" style="margin-top:4px"><b>Твій розмір:</b> ${esc(p.size)}</div>` : ''}
+          ${(p.matches || []).map((mt, b) => matchRow(mt, `${a}_${b}`)).join('') || '<div class="sub" style="margin-top:6px">Твого розміру в наявності не знайшлось</div>'}</div>`).join('')
+        + (r.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.tip)}</div></div>` : '');
+      res.querySelectorAll('[data-wish]').forEach((btn) => (btn.onclick = async () => {
+        const [a, b] = btn.dataset.wish.split('_').map(Number);
+        await addMatchToWish(picks[a].matches[b], picks[a].what);
+        btn.textContent = '✓ У бажаному'; btn.disabled = true;
+      }));
+    } catch (e) { res.innerHTML = stoppedBox(e); }
+  };
 }
 
 // ---------- Бажані outfits (з TikTok тощо): що лишилось купити ----------
