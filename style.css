@@ -249,3 +249,11 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 
 .tagrow{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin-top:8px}
 .tagpill{font-size:12px;padding:4px 9px;border-radius:99px;background:color-mix(in srgb,var(--warn) 14%,transparent);color:var(--ink);border:1px solid color-mix(in srgb,var(--warn) 35%,transparent)}
+
+/* Сьогодні: порада Макса, рядок вибору дня */
+.daytip{margin-top:12px}
+.todayrow{display:flex;gap:8px;align-items:stretch;margin-top:12px}
+.todayrow .seg{flex:1 1 0;min-width:0}
+.daysel{flex:1.15 1 0;min-width:0;position:relative;display:flex}
+.daysel select{width:100%;appearance:none;-webkit-appearance:none;border-radius:12px;background:var(--chip);border:0;padding:8px 28px 8px 12px;font-size:16px;font-weight:600;color:var(--ink)}
+.daysel::after{content:"▾";position:absolute;right:11px;top:50%;transform:translateY(-50%);pointer-events:none;color:var(--muted)}

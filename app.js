@@ -188,13 +188,17 @@ async function viewToday() {
         <div class="hero-sub">Твій outfit на ${esc(dayMonth)}<br><span>${esc(weekday)}${p.name ? ' · ' + esc(p.name) : ''}</span></div>
         <div class="hero-wx" id="wx">${loading('Погода…')}</div></div>
     </section>
-    <div class="seg" id="dayOff" style="margin-top:10px"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
-    <div class="chips" id="days">${DAY_TYPES.map((d) => `<button class="chip ${d === state.dayType ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}</button>`).join('')}</div>
-    <div class="row sub" style="gap:14px;flex-wrap:wrap">Пішки на вулиці: <input id="walk" type="number" min="0" max="120" value="${p.walkMin}" style="width:70px;padding:6px 8px"> хв
-      <label class="row" style="gap:6px"><input type="checkbox" id="withBag" ${localStorage.getItem('fitly_bag') === '1' ? 'checked' : ''} style="width:20px;height:20px"> з сумкою</label></div>
+    <div class="tip daytip" id="dayTip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> <span class="sub">дивиться на погоду…</span></div></div>
+    <div class="todayrow"><div class="seg" id="dayOff"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
+      <label class="daysel"><select id="days" aria-label="Куди йдеш">${DAY_TYPES.map((d) => `<option value="${esc(d)}" ${d === state.dayType ? 'selected' : ''}>${esc(d.replace('Університет', 'Універ').replace(' зустріч', ''))}</option>`).join('')}</select></label></div>
     <div id="chal"></div>
     <div id="outfits"></div>
-    <div class="btns" style="margin-top:14px"><button class="btn" id="goDiary">Щоденник outfits</button><button class="btn" id="goTrip">Зібрати валізу</button></div>`;
+    <div class="stiles">
+      <button class="stile" id="goDiary">${I.copy}<b>Щоденник</b><span>що вдягав</span></button>
+      <button class="stile" id="goTrip">${I.bag}<b>Валіза</b><span>зібрати в поїздку</span></button>
+      <button class="stile" id="goBuy">${I.spark}<b>Що купити</b><span>найпотрібніша річ</span></button>
+      <button class="stile" id="goTry">${I.shirt}<b>Примірка</b><span>outfit на мені</span></button>
+    </div>`;
   $('#goDiary').onclick = diarySheet;
   kv.get('challenge').then((c) => {
     if (!c || c.until < today() || !$('#chal')) return;
@@ -209,14 +213,13 @@ async function viewToday() {
     state.dayOff = +b.dataset.off; state.outfitIdx = 0; state.showSugg = false; state.dayOffManual = true;
     viewToday();
   };
-  $('#days').onclick = (e) => {
-    const b = e.target.closest('[data-d]');
-    if (!b) return;
-    state.dayType = b.dataset.d; state.outfitIdx = 0;
-    viewToday();
+  $('#days').onchange = (e) => { state.dayType = e.target.value; state.outfitIdx = 0; viewToday(); };
+  $('#goBuy').onclick = () => nextBuySheet();
+  $('#goTry').onclick = () => {
+    const lb = $('#lookBox');
+    if (lb) { lb.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#lookGo')?.click(); }
+    else toast('Спершу обери outfit — тоді Макс покаже його на тобі');
   };
-  $('#walk').onchange = async (e) => { p.walkMin = +e.target.value || 0; await saveProfile(); };
-  $('#withBag').onchange = (e) => bagToggle(e.target, () => { state.outfitIdx = 0; renderOutfits(); });
 
   try {
     if (!state.weather || state.place?.name !== p.city) {
@@ -233,6 +236,33 @@ async function viewToday() {
   }
   renderHero();
   renderOutfits();
+  renderDayTip(off);
+}
+
+// Порада Макса на день — одне-два речення під погодою (раз на день для кожного типу дня, без синхронізації)
+async function renderDayTip(off) {
+  const box = $('#dayTip');
+  if (!box) return;
+  const w = state.weather;
+  const say = (t) => { if ($('#dayTip') === box) box.lastElementChild.innerHTML = `<b>Макс:</b> ${esc(t)}`; };
+  if (!w) return say('Погода зараз недоступна — підберу outfit за сезоном.');
+  if (!ai.getKey()) return say('Додай ключ Claude API в Профілі — і я щодня підказуватиму, що вдягнути.');
+  const day = off === 0 || lateNight() ? 'сьогодні' : 'завтра';
+  const key = `hero_tip_${dayDate(off)}_${state.dayType}`;
+  const cached = await kv.get(key);
+  if (cached) return say(cached);
+  const wx = off === 0 || lateNight()
+    ? `зараз ${w.now.temp}°, відчувається ${w.now.feels}°, ${w.now.text}, вітер ${w.now.wind} м/с; за день ${w.today.min}…${w.today.max}°`
+    : `${w.tomorrow.min}…${w.tomorrow.max}°, ${w.tomorrow.text}, опади ${w.tomorrow.rain}%`;
+  try {
+    const t = String(await ai.ask({
+      system: ai.stylistSystem(state.profile, ai.wardrobeText(state.items)),
+      content: `Погода ${day} у місті ${state.place?.name || state.profile.city}: ${wx}. Куди йду: ${state.dayType}. Пішки на вулиці ~${state.profile.walkMin || 15} хв.
+Дай ОДНУ коротку пораду на ${day} (1-2 речення, до 160 символів): як одягнутись під цю погоду — шари, верхній одяг, взуття (врахуй, що мені завжди жарко, і помітки речей). Без вступу й привітань, без списків.`,
+      effort: 'low', maxTokens: 2000,
+    })).trim().replace(/^["«]|["»]$/g, '');
+    if (t) { await kv.set(key, t); say(t); }
+  } catch (e) { say('Не вийшло отримати пораду — підбери outfit кнопкою нижче.'); }
 }
 
 // ---------- Картинка вгорі головної: ти в обраному outfit або щоденний кадр під інтерфейс ----------
@@ -330,8 +360,8 @@ async function renderOutfits(force = false) {
   }
   const off = state.dayOff;
   const forDate = dayDate(off);
-  const withBag = localStorage.getItem('fitly_bag') === '1';
-  const key = `outfits_${forDate}_${state.dayType}${withBag ? '_bag' : ''}`;
+  const withBag = false; // сумку поки не носить — галочку прибрано з головної (повернемо, коли з'явиться сумка)
+  const key = `outfits_${forDate}_${state.dayType}`;
   // Якщо outfit на цей день уже обрано — показуємо його (пропозиції Макса — по кнопці)
   let chosen = await db.get('diary', forDate);
   if (chosen?.planned && off === 0) {
@@ -2376,7 +2406,8 @@ function openProfile() {
     <div class="row"><div style="flex:2"><label class="f">Ім'я</label><input id="p_name" value="${esc(p.name)}"></div>
       <div style="flex:1"><label class="f">Зріст, см</label><input id="p_h" type="number" value="${esc(p.height)}"></div>
       <div style="flex:1"><label class="f">Вага, кг</label><input id="p_w" type="number" value="${esc(p.weight)}"></div></div>
-    <label class="f">Місто (погода)</label><input id="p_city" value="${esc(p.city)}">
+    <div class="row"><div style="flex:2"><label class="f">Місто (погода)</label><input id="p_city" value="${esc(p.city)}"></div>
+      <div style="flex:1"><label class="f">Пішки, хв</label><input id="p_walk" type="number" min="0" max="180" value="${esc(p.walkMin ?? 15)}"></div></div>
     <label class="f">Тепло / холод</label><textarea id="p_heat">${esc(p.heat)}</textarea>
     <label class="f">Улюблені стилі</label><div class="chips" id="p_sty" style="flex-wrap:wrap">${STY.map((x) => `<button class="chip ${p.styles.includes(x) ? 'on' : ''}" data-s="${x}">${x}</button>`).join('')}</div>
     <div class="card"><b>Найважливіше: довжина ніг і стопа</b>
@@ -2478,7 +2509,7 @@ function openProfile() {
     setHfToken($('#hfTok', el).value);
     Object.assign(p, {
       name: $('#p_name', el).value.trim(), height: +$('#p_h', el).value || '', weight: +$('#p_w', el).value || '',
-      city: $('#p_city', el).value.trim() || 'Львів', heat: $('#p_heat', el).value, measurements: $('#p_meas', el).value,
+      city: $('#p_city', el).value.trim() || 'Львів', walkMin: +$('#p_walk', el).value || 0, heat: $('#p_heat', el).value, measurements: $('#p_meas', el).value,
       inseam: $('#p_inseam', el).value, outseam: $('#p_outseam', el).value, footLen: $('#p_foot', el).value,
       insole: $('#p_insole', el).value.trim(), shoeSize: $('#p_shoe', el).value.trim(), footNote: $('#p_footNote', el).value.trim(),
       always: $('#p_always', el).value.trim(),
