@@ -593,7 +593,7 @@ function viewWardrobe() {
     <button class="btn pri sm" id="add">+ Додати</button></div>
     <div class="chips" id="cats">${cats.map((c) => `<button class="chip ${c === state.filter ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}${c !== 'Усе' ? ` ${items.filter((i) => i.category === c).length}` : ''}</button>`).join('')}</div>
     ${items.length ? `<div class="grid">${shown.map((it) => `<button class="g" data-id="${it.id}">
-        ${it.inWash ? '<span class="badge">прання</span>' : ''}${it.setId ? '<span class="badge set">комплект</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
+        ${it.inWash ? '<span class="badge">прання</span>' : ''}${it.setId ? '<span class="badge set">комплект</span>' : ''}${it.loved ? '<span class="love-dot">♥</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
         <div class="cap">${esc(it.name)}${it.wears ? ` · ${it.wears}×` : ''}</div></button>`).join('')}</div>`
       : `<div class="card empty">Тут будуть твої речі на білому фоні, розкладені по розділах.<br>
         <button class="btn pri" id="add2">Сфотографувати річ</button></div>`}
@@ -806,7 +806,7 @@ function itemDetails(it) {
 
 function itemSheet(it) {
   if (!it) return;
-  const s = sheet(`<div id="phbox"><img class="preview" src="${esc(it.img || NOPHOTO)}" alt="" onerror="this.src='${NOPHOTO}'"></div>
+  const s = sheet(`<div class="phwrap"><div id="phbox"><img class="preview" src="${esc(it.img || NOPHOTO)}" alt="" onerror="this.src='${NOPHOTO}'"></div><button class="heart ${it.loved ? 'on' : ''}" id="love" aria-label="Подобається"><svg viewBox="0 0 24 24" width="24" height="24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.9 3.7 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.8 1.2-1.7 2.8-2.8 4.8-2.8 3.5 0 5.8 3.4 4.5 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg></button></div>
     ${gallery(it).length > 1 ? `<div class="sub" style="margin-top:8px">Фото речі — тапни, щоб зробити головним:</div>
       <div class="thumbs">${gallery(it).map((p, i) => `<img src="${esc(p)}" alt="" data-ph="${i}" class="${p === it.img ? 'main' : ''}">`).join('')}</div>` : ''}
     <div class="btns" style="margin-top:8px"><button class="btn sm" id="newph">${I.clip} ${it.img ? 'Змінити' : 'Додати фото'}</button>
@@ -855,6 +855,13 @@ function itemSheet(it) {
       toast('Додав фото з сайту, головним зробив фото без моделі');
     } catch (e) { toast(e.message || 'Не вдалося'); b.disabled = false; b.textContent = it.url ? 'Фото з сайту' : 'Фото з інтернету'; }
   });
+  $('#love', s.el).onclick = async (e) => {
+    it.loved = !it.loved;
+    e.currentTarget.classList.toggle('on', it.loved);
+    await saveItem(it);
+    toast(it.loved ? '♥ Подобається — Макс частіше її пропонуватиме' : 'Зняв сердечко — просто для кількості');
+    if (state.tab === 'wardrobe') viewWardrobe();
+  };
   $('#newph', s.el).onclick = async () => {
     const [file] = await pickFiles();
     if (!file) return;
