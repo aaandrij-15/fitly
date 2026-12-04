@@ -636,7 +636,8 @@ function viewWardrobe() {
       : `<div class="card empty">Тут будуть твої речі на білому фоні, розкладені по розділах.<br>
         <button class="btn pri" id="add2">Сфотографувати річ</button></div>`}
     ${items.some((i) => kindOf(i.category) === 'care') || state.filter === 'Доглядова косметика' ? `<div class="card"><div class="between"><div><b>Мій догляд</b><div class="sub" style="font-size:12.5px">Що з косметики потрібно, як користуватись і що купити</div></div><button class="btn sm" id="careAn">Аналіз Макса</button></div></div>` : ''}
-    ${items.length >= 5 ? `<div class="card"><div class="between"><b>Ревізія гардероба</b><button class="btn sm" id="audit">Запитати Макса</button></div>
+    ${state.filter !== 'Усе' && state.filter !== 'Доглядова косметика' && shown.length ? `<div class="card"><div class="between"><div><b>Ревізія: ${esc(state.filter)}</b><div class="sub" style="font-size:12.5px">Лише цей відділ: що докупити, що зайве, що замінити</div></div><button class="btn sm pri" id="auditCat">Зробити ревізію</button></div></div>` : ''}
+    ${items.length >= 5 ? `<div class="card"><div class="between"><b>Ревізія всього гардероба</b><button class="btn sm" id="audit">Запитати Макса</button></div>
       <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>` : ''}`;
   $('#add').onclick = () => addItemFlow();
   $('#add2') && ($('#add2').onclick = () => addItemFlow());
@@ -651,6 +652,14 @@ function viewWardrobe() {
   catRow.onscroll = () => { state.catsScroll = catRow.scrollLeft; };
   catRow.onclick = (e) => { const b = e.target.closest('[data-c]'); if (b) { state.catsScroll = catRow.scrollLeft; state.filter = b.dataset.c; viewWardrobe(); } };
   m.querySelectorAll('.g').forEach((b) => (b.onclick = () => itemSheet(itemById(b.dataset.id))));
+  $('#auditCat') && ($('#auditCat').onclick = () => {
+    const cat = state.filter;
+    const list = state.items.filter((i) => i.category === cat);
+    const days = (i) => (i.lastWorn ? Math.round((Date.now() - new Date(i.lastWorn)) / 864e5) : null);
+    const lines = list.map((i) => `${i.loved ? '♥ ' : ''}${i.name} (id ${i.id}; вдягав ${i.wears || 0}×${days(i) !== null ? `, востаннє ${days(i)} дн. тому` : ', ще не вдягав'}${i.inWash ? ', у пранні' : ''})`).join('; ');
+    openChatWith(`Зроби ревізію ТІЛЬКИ відділу «${cat}» мого гардероба (${list.length} шт.): ${lines}.
+1) Що в цьому відділі добре і що з чим я найкраще ношу. 2) Чого саме в цьому відділі бракує під мій стиль, сезони й інші речі гардероба — 2-4 конкретні речі (колір, крій/посадка, тканина) з посиланнями, де є мій розмір і довжина. 3) Що тут зайве — дублі, зношене, не сидить, давно не ношу — і що з цим зробити (носити інакше, віддати, продати); речі з ♥ не чіпай. 4) Чи все правильно зберігаю й доглядаю. Коротко, по пунктах.`);
+  });
   $('#audit') && ($('#audit').onclick = () => {
     const stale = state.items.filter((i) => !i.lastWorn || (Date.now() - new Date(i.lastWorn)) / 864e5 > 60).map((i) => i.name);
     openChatWith(`Зроби ревізію мого гардероба: чого бракує (які 3-5 речей дадуть найбільше нових outfits), що варто продати/віддати, що прибрати чи дістати під цей сезон. Давно не вдягав (60+ днів або ніколи): ${stale.join(', ') || 'нема'}.`);
