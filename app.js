@@ -1431,6 +1431,24 @@ async function sendChat(text, imgs) {
 
   let out = '';
   const live = $('#live');
+  // Слідкуємо за текстом, поки ти сам не почнеш гортати; повернешся в самий низ — слідкуємо знову
+  const follow = { on: true, touching: false };
+  const atBottom = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 40;
+  const stopFollow = () => { follow.on = false; };
+  const onTouchStart = () => { follow.touching = true; follow.on = false; };
+  const onTouchEnd = () => { follow.touching = false; };
+  let lastY = window.scrollY;
+  const onScroll = () => {
+    if (window.scrollY < lastY - 4) follow.on = false; // рух угору (колесо, смуга прокрутки, клавіші, палець)
+    else if (!follow.touching && atBottom()) follow.on = true;
+    lastY = window.scrollY;
+  };
+  const onWheel = (e) => { if (e.deltaY < 0) stopFollow(); };
+  window.addEventListener('wheel', onWheel, { passive: true });
+  window.addEventListener('touchstart', onTouchStart, { passive: true });
+  window.addEventListener('touchend', onTouchEnd, { passive: true });
+  window.addEventListener('scroll', onScroll, { passive: true });
+  const unfollow = () => { ['wheel', 'touchstart', 'touchend', 'scroll'].forEach((t, i) => window.removeEventListener(t, [onWheel, onTouchStart, onTouchEnd, onScroll][i])); };
   try {
     const final = await ai.chatStream({
       context: await chatContext(),
@@ -1438,10 +1456,9 @@ async function sendChat(text, imgs) {
       onText: (t) => {
         out += t;
         if (!live.isConnected) return;
-        // Прокручуємо за текстом, лише якщо ти внизу чату; гортаєш угору — не заважаємо
-        const nearBottom = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 160;
+        if (!follow.on && !follow.touching && atBottom()) follow.on = true; // повернувся в самий низ
         live.innerHTML = md(out);
-        if (nearBottom) window.scrollTo(0, document.documentElement.scrollHeight);
+        if (follow.on) window.scrollTo(0, document.documentElement.scrollHeight);
       },
     });
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
@@ -1454,7 +1471,7 @@ async function sendChat(text, imgs) {
     if (live.isConnected) live.outerHTML = errBox(e); else toast(e.message || 'Макс не відповів');
     msgs.pop();
     await kv.set('chat', msgs);
-  } finally { chatBusy = false; }
+  } finally { chatBusy = false; unfollow(); }
 }
 
 // ---------- Свайпи ----------
