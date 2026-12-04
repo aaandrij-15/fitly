@@ -17,7 +17,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const main = () => $('main');
 // Обличчя Макса: стандартне або своє з профілю
 let customMax = null;
-const maxFace = () => customMax || 'max3.jpg';
+const maxFace = () => customMax || 'max4.jpg';
 const NOPHOTO = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#EFECE6"/><text x="50" y="54" font-size="10" font-family="sans-serif" text-anchor="middle" fill="#7A766F">немає фото</text></svg>');
 // Фото, яке зникло з сайту магазину, замінюємо заглушкою
 document.addEventListener('error', (e) => { const t = e.target; if (t.tagName === 'IMG' && t.src !== NOPHOTO) t.src = NOPHOTO; }, true);
@@ -157,7 +157,7 @@ function render() {
   ({ today: viewToday, wardrobe: viewWardrobe, shop: viewShop, chat: viewChat }[state.tab])();
 }
 
-const header = (title, sub) => `<div class="top"><span class="brand"><span class="logo">FITLY</span><span class="tagline">AI personal stylist</span></span><button class="ava" data-act="profile">${esc((state.profile.name || 'Я')[0])}</button></div>
+const header = (title, sub) => `<div class="top"><span class="brand"><span class="logo">FITLY</span><span class="tagline">AI personal stylist</span></span><button class="me-ava" data-act="profile" aria-label="Профіль"><span>${esc((state.profile.name || 'Я')[0])}</span></button></div>
   ${title ? `<div class="h">${esc(title)}</div>` : ''}${sub ? `<div class="sub">${sub}</div>` : ''}`;
 
 document.addEventListener('click', (e) => {
@@ -175,7 +175,7 @@ async function viewToday() {
   const weekday = new Date(Date.now() - DAY_SHIFT + off * 864e5).toLocaleDateString('uk-UA', { weekday: 'long' });
   m.innerHTML = `<section class="hero" id="hero">
       <div class="hero-media" id="heroMedia"></div>
-      <div class="top"><span class="brand"><span class="logo">FITLY</span><span class="tagline">AI personal stylist</span></span><button class="ava" data-act="profile">${esc((p.name || 'Я')[0])}</button></div>
+      <div class="top"><span class="brand"><span class="logo">FITLY</span><span class="tagline">AI personal stylist</span></span><button class="me-ava" data-act="profile" aria-label="Профіль"><span>${esc((p.name || 'Я')[0])}</span></button></div>
       <div class="hero-text"><div class="hero-title">${off ? 'Завтра' : 'Сьогодні'}</div>
         <div class="hero-sub">Твій outfit на ${esc(dayMonth)}<br><span>${esc(weekday)}${p.name ? ' · ' + esc(p.name) : ''}</span></div>
         <div class="hero-wx" id="wx">${loading('Погода…')}</div></div>

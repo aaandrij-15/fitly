@@ -39,6 +39,8 @@ label.f{display:block;font-size:12.5px;color:var(--muted);margin:12px 0 5px}
 .btns .btn{flex:1}
 .ava{width:36px;height:36px;border-radius:50%;flex:none;background:linear-gradient(135deg,#C9A27A,#6B4A2E);display:flex;align-items:center;justify-content:center;color:#fff;font-weight:700;font-size:14px;overflow:hidden}
 .ava img{width:100%;height:100%;object-fit:cover}
+.me-ava{width:44px;height:44px;border-radius:50%;flex:none;padding:2px;border:0;cursor:pointer;background:conic-gradient(from 210deg,var(--accent),color-mix(in srgb,var(--accent) 35%,var(--bg)),var(--accent));box-shadow:0 4px 14px color-mix(in srgb,var(--ink) 14%,transparent)}
+.me-ava span{display:flex;align-items:center;justify-content:center;width:100%;height:100%;border-radius:50%;background:var(--card);border:2px solid var(--bg);color:var(--accent);font-family:var(--fh);font-size:20px;font-weight:600;line-height:1}
 .big{font-size:38px;font-weight:300;line-height:1}
 .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px;margin-top:8px}
 .g{background:var(--card);border:1px solid var(--line);border-radius:16px;overflow:hidden;position:relative;text-align:left}
@@ -141,10 +143,10 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 /* Головна: верхній блок з картинкою */
 .hero{position:relative;margin:calc(-14px - var(--safe-t)) -16px 0;padding:calc(14px + var(--safe-t)) 16px 18px;min-height:360px;overflow:hidden;isolation:isolate}
 .hero-media{position:absolute;inset:0;z-index:-1}
-.hero-media::after{content:"";position:absolute;inset:0;background:linear-gradient(90deg,var(--bg) 0%,color-mix(in srgb,var(--bg) 82%,transparent) 38%,color-mix(in srgb,var(--bg) 10%,transparent) 75%),linear-gradient(180deg,transparent 55%,var(--bg) 100%)}
-.hero-bg{position:absolute;right:0;top:0;width:78%;height:100%;object-fit:cover;object-position:center top;opacity:.95}
+.hero-media::after{content:"";position:absolute;left:0;right:0;bottom:0;height:22%;background:linear-gradient(180deg,transparent,var(--bg))}
+.hero-bg{position:absolute;right:0;top:0;width:72%;height:100%;object-fit:cover;object-position:center top;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 48%);mask-image:linear-gradient(90deg,transparent 0,#000 48%)}
 .hero-person{position:absolute;right:-6%;bottom:0;height:100%;width:62%;object-fit:cover;object-position:center top;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 22%);mask-image:linear-gradient(90deg,transparent 0,#000 22%)}
-.hero.with-person .hero-media::after{background:linear-gradient(180deg,transparent 70%,var(--bg) 100%)}
+
 .hero-text{margin-top:26px;max-width:62%}
 .hero-title{font-size:52px;line-height:.95;font-weight:700;letter-spacing:-.5px}
 .hero-sub{margin-top:10px;font-size:15px;line-height:1.35}
@@ -175,7 +177,7 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 :root.olive .seg{background:var(--chip)}
 :root.olive .tabbar .cam{background:var(--accent);color:#E2C88E;box-shadow:0 8px 22px rgba(0,0,0,.25),0 0 0 3px var(--bar),0 0 0 4.5px var(--gold)}
 :root.olive .msg.me{background:#E4D6B8;color:#2A2A1E}
-:root.olive .ava{box-shadow:0 0 0 2px var(--bg),0 0 0 3px var(--gold)}
+:root.olive .me-ava{background:conic-gradient(from 210deg,var(--gold),#F3E3B0,var(--gold),#8A6A2E,var(--gold))}:root.olive .me-ava span{color:var(--gold)}
 :root.olive .dots i.on{background:var(--gold)}
 
 /* ---------- Street ---------- */

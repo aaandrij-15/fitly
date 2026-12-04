@@ -1,10 +1,16 @@
 {
+"dark": [
+"0.jpg"
+],
 "editorial": [
 "0.jpg"
 ],
-"light": [],
-"olive": [
+"light": [
 "0.jpg"
+],
+"olive": [
+"0.jpg",
+"1.jpg"
 ],
 "street": [
 "0.jpg"
