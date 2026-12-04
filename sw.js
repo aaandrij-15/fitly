@@ -1,6 +1,6 @@
 // Зберігає файли програми, щоб вона відкривалась швидко й без інтернету (гардероб і так лежить на пристрої).
-const CACHE = 'fitly-v65';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'ai.js', 'images.js', 'weather.js', 'tryon.js', 'sync.js', 'max6.jpg', 'icon2.svg', 'manifest.webmanifest'];
+const CACHE = 'fitly-v66';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'ai.js', 'images.js', 'weather.js', 'tryon.js', 'sync.js', 'max6.jpg', 'icon3.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -25,7 +25,7 @@ self.addEventListener('fetch', (e) => {
 self.addEventListener('push', (e) => {
   let d = {};
   try { d = e.data.json(); } catch { d = { title: 'FITLY', body: e.data ? e.data.text() : '' }; }
-  e.waitUntil(self.registration.showNotification(d.title || 'FITLY', { body: d.body || '', icon: 'icon2-180.png', badge: 'icon2-180.png', data: { url: d.url || './' } }));
+  e.waitUntil(self.registration.showNotification(d.title || 'FITLY', { body: d.body || '', icon: 'icon3-180.png', badge: 'icon3-180.png', data: { url: d.url || './' } }));
 });
 self.addEventListener('notificationclick', (e) => {
   e.notification.close();
