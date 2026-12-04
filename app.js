@@ -112,7 +112,13 @@ const DEFAULT_PROFILE = {
   name: '', height: '', weight: '', city: 'Львів', heat: '', styles: [], notes: '',
   measurements: '', styleProfile: '', walkMin: 15, theme: 'auto',
 };
-const DAY_TYPES = ['Університет / робота', 'Побачення / вечірка', 'Зал / прогулянка', 'Свято / ділова зустріч'];
+// Приводи (куди йду) — згруповані; старі назви не міняємо, бо під ними збережені outfits
+const DAY_GROUPS = [
+  ['Щодня', ['Університет / робота', 'Прогулянка містом', 'Кафе / зустріч з друзями', 'Шопінг', 'Вдома / відпочинок']],
+  ['Вечір і події', ['Побачення / вечірка', 'Клуб / нічна вечірка', 'Театр / концерт / кіно', 'День народження', 'В гостях / сімейне свято', 'Весілля', 'Свято / ділова зустріч', 'Співбесіда', 'Фотосесія']],
+  ['Спорт і поїздки', ['Зал / прогулянка', 'Пробіжка / спорт надворі', 'Похід / природа', 'Подорож / дорога', 'Пляж / басейн']],
+];
+const DAY_TYPES = DAY_GROUPS.flatMap(([, list]) => list);
 
 const state = { dayOff: 0, tab: 'today', profile: null, items: [], filter: 'Усе', dayType: DAY_TYPES[0], outfitIdx: 0, weather: null, place: null };
 
@@ -190,7 +196,7 @@ async function viewToday() {
     </section>
     <div class="tip daytip" id="dayTip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> <span class="sub">дивиться на погоду…</span></div></div>
     <div class="todayrow"><div class="seg" id="dayOff"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
-      <label class="daysel"><select id="days" aria-label="Куди йдеш">${DAY_TYPES.map((d) => `<option value="${esc(d)}" ${d === state.dayType ? 'selected' : ''}>${esc(d.replace('Університет', 'Універ').replace(' зустріч', ''))}</option>`).join('')}</select></label></div>
+      <label class="daysel"><select id="days" aria-label="Куди йдеш">${DAY_GROUPS.map(([g, list]) => `<optgroup label="${esc(g)}">${list.map((d) => `<option value="${esc(d)}" ${d === state.dayType ? 'selected' : ''}>${esc(d.replace('Університет', 'Універ').replace(' зустріч', ''))}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
     <div id="chal"></div>
     <div id="outfits"></div>
     <div class="stiles">
