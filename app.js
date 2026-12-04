@@ -228,6 +228,7 @@ async function viewToday() {
 }
 
 // ---------- Картинка вгорі головної: ти в обраному outfit або щоденний кадр під інтерфейс ----------
+let heroList = null;
 async function renderHero() {
   const box = $('#heroMedia');
   if (!box) return;
@@ -241,7 +242,11 @@ async function renderHero() {
   // 2) Інакше — щоденний кадр під інтерфейс (бібліотека по 10 кадрів на тему, щодня наступний)
   const t = themeId();
   const day = Math.floor((Date.now() - DAY_SHIFT) / 864e5);
-  const img = `hero/${t}/${day % 10}.jpg`;
+  // Список готових кадрів (поповнюється) — беремо щодня наступний з наявних
+  heroList ||= await fetch('hero/index.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}));
+  const files = heroList[t] || [];
+  if (!files.length) return;
+  const img = `hero/${t}/${files[day % files.length]}`;
   if ($('#heroMedia') === box) box.innerHTML = `<img class="hero-bg" src="${img}" alt="" onerror="this.remove()">`;
 }
 
