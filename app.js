@@ -117,23 +117,28 @@ async function saveProfile() { await kv.set('profile', state.profile); applyThem
 async function saveItem(it) { await db.put('items', it); state.items = (await db.all('items')).sort((a, b) => b.added - a.added); }
 const itemById = (id) => state.items.find((i) => i.id === id);
 
-// Теми: світла, темна, «мій стиль» (палітра від Макса), «дорога» (слонова кістка й золото)
-const STYLE_DEFAULT = { name: 'Old money', bg: '#F3EFE6', card: '#FBF9F4', ink: '#2A2620', muted: '#7D7464', line: '#E2DACB', accent: '#4A5A3C', accentInk: '#F5F1E8', chip: '#E9E2D3' };
-const VARS = { bg: '--bg', card: '--card', ink: '--ink', muted: '--muted', line: '--line', accent: '--accent', accentInk: '--accent-ink', chip: '--chip' };
+// ---------- Інтерфейси (теми) ----------
+const THEMES = [
+  { id: 'light', name: 'Денна', note: 'світла класика', bg: '#F6F4F0', ink: '#141414', accent: '#141414', gold: '#E7E3DC', edge: '#D8D3CA', font: 'Manrope, sans-serif', meta: '#F6F4F0' },
+  { id: 'dark', name: 'Нічна', note: 'темна класика', bg: '#0E0E0F', ink: '#F3F1EC', accent: '#E9DCC4', gold: '#2A2A2D', edge: '#333', font: 'Manrope, sans-serif', meta: '#0E0E0F' },
+  { id: 'olive', name: 'Оливка й золото', note: 'old money, Львів', bg: '#EFE8DA', ink: '#2A2A1E', accent: '#3B4128', gold: '#B8964F', edge: '#B8964F', font: '"Cormorant Garamond", serif', meta: '#EFE8DA' },
+  { id: 'street', name: 'Street', note: 'бетон, оливка', bg: '#1E1F1A', ink: '#EEEDE6', accent: '#5E6B34', gold: '#C9D36A', edge: '#5E6B34', font: 'Oswald, sans-serif', meta: '#1E1F1A' },
+  { id: 'editorial', name: 'Editorial', note: 'fashion-журнал', bg: '#F3EFE8', ink: '#111111', accent: '#111111', gold: '#B8864B', edge: '#111', font: '"Playfair Display", serif', meta: '#F3EFE8' },
+];
+// Старі назви тем → нові
+const normTheme = (t) => ({ luxe: 'olive', style: 'olive' }[t] || t || 'auto');
 function applyTheme() {
-  const t = state.profile?.theme || 'auto';
+  const t = normTheme(state.profile?.theme);
   const root = document.documentElement;
   const dark = t === 'dark' || (t === 'auto' && matchMedia('(prefers-color-scheme: dark)').matches);
-  root.classList.toggle('dark', dark);
-  root.classList.toggle('luxe', t === 'luxe');
-  root.classList.toggle('style', t === 'style');
-  const pal = { ...STYLE_DEFAULT, ...(state.profile?.styleTheme || {}) };
-  for (const [k, v] of Object.entries(VARS)) {
-    if (t === 'style' && /^#[0-9a-f]{6}$/i.test(pal[k] || '')) root.style.setProperty(v, pal[k]); else root.style.removeProperty(v);
-  }
-  const bg = t === 'style' ? pal.bg : t === 'luxe' ? '#FBF8F2' : dark ? '#0E0E0F' : '#F6F4F0';
-  $('meta[name=theme-color]').setAttribute('content', bg);
+  ['dark', 'olive', 'street', 'editorial', 'luxe', 'style'].forEach((c) => root.classList.remove(c));
+  if (dark) root.classList.add('dark');
+  if (['olive', 'street', 'editorial'].includes(t)) root.classList.add(t);
+  const th = THEMES.find((x) => x.id === (dark ? 'dark' : t)) || THEMES[0];
+  $('meta[name=theme-color]').setAttribute('content', th.meta);
+  if (state.tab === 'today' && $('#hero')) renderHero();
 }
+const themeId = () => { const t = normTheme(state.profile?.theme); return t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t; };
 
 // ---------- Каркас ----------
 function render() {
@@ -152,7 +157,7 @@ function render() {
   ({ today: viewToday, wardrobe: viewWardrobe, shop: viewShop, chat: viewChat }[state.tab])();
 }
 
-const header = (title, sub) => `<div class="top"><span class="logo">FITLY</span><button class="ava" data-act="profile">${esc((state.profile.name || 'Я')[0])}</button></div>
+const header = (title, sub) => `<div class="top"><span class="brand"><span class="logo">FITLY</span><span class="tagline">AI personal stylist</span></span><button class="ava" data-act="profile">${esc((state.profile.name || 'Я')[0])}</button></div>
   ${title ? `<div class="h">${esc(title)}</div>` : ''}${sub ? `<div class="sub">${sub}</div>` : ''}`;
 
 document.addEventListener('click', (e) => {
@@ -163,11 +168,19 @@ document.addEventListener('click', (e) => {
 async function viewToday() {
   const m = main();
   const p = state.profile;
+  // Увечері (з 18:00), якщо outfit на завтра вже обрано — одразу показуємо його
+  if (!state.dayOffManual && new Date().getHours() >= 18 && !lateNight() && await db.get('diary', dayDate(1))) state.dayOff = 1;
   const off = state.dayOff;
-  const date = new Date(Date.now() - DAY_SHIFT + off * 864e5).toLocaleDateString('uk-UA', { weekday: 'long', day: 'numeric', month: 'long' });
-  m.innerHTML = `${header(`Привіт, ${p.name || ''}`, esc(date))}
+  const dayMonth = new Date(Date.now() - DAY_SHIFT + off * 864e5).toLocaleDateString('uk-UA', { day: 'numeric', month: 'long' });
+  const weekday = new Date(Date.now() - DAY_SHIFT + off * 864e5).toLocaleDateString('uk-UA', { weekday: 'long' });
+  m.innerHTML = `<section class="hero" id="hero">
+      <div class="hero-media" id="heroMedia"></div>
+      <div class="top"><span class="brand"><span class="logo">FITLY</span><span class="tagline">AI personal stylist</span></span><button class="ava" data-act="profile">${esc((p.name || 'Я')[0])}</button></div>
+      <div class="hero-text"><div class="hero-title">${off ? 'Завтра' : 'Сьогодні'}</div>
+        <div class="hero-sub">Твій outfit на ${esc(dayMonth)}<br><span>${esc(weekday)}${p.name ? ' · ' + esc(p.name) : ''}</span></div>
+        <div class="hero-wx" id="wx">${loading('Погода…')}</div></div>
+    </section>
     <div class="seg" id="dayOff" style="margin-top:10px"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
-    <div class="card" id="wx">${loading('Дивлюсь погоду…')}</div>
     <div class="chips" id="days">${DAY_TYPES.map((d) => `<button class="chip ${d === state.dayType ? 'on' : ''}" data-d="${esc(d)}">${esc(d)}</button>`).join('')}</div>
     <div class="row sub" style="gap:14px;flex-wrap:wrap">Пішки на вулиці: <input id="walk" type="number" min="0" max="120" value="${p.walkMin}" style="width:70px;padding:6px 8px"> хв
       <label class="row" style="gap:6px"><input type="checkbox" id="withBag" ${localStorage.getItem('fitly_bag') === '1' ? 'checked' : ''} style="width:20px;height:20px"> з сумкою</label></div>
@@ -185,7 +198,7 @@ async function viewToday() {
   $('#dayOff').onclick = (e) => {
     const b = e.target.closest('[data-off]');
     if (!b) return;
-    state.dayOff = +b.dataset.off; state.outfitIdx = 0; state.showSugg = false;
+    state.dayOff = +b.dataset.off; state.outfitIdx = 0; state.showSugg = false; state.dayOffManual = true;
     viewToday();
   };
   $('#days').onclick = (e) => {
@@ -203,18 +216,35 @@ async function viewToday() {
       state.weather = await getWeather(state.place);
     }
     const w = state.weather;
-    $('#wx').innerHTML = (off === 0 || lateNight())
-      ? `<div class="between"><div><div class="big">${w.now.temp}°</div>
-      <div class="sub">${esc(state.place.name)} · відчувається ${w.now.feels}° · ${esc(w.now.text)}</div></div>
-      <div class="sub" style="text-align:right">${w.today.min}°…${w.today.max}°<br>вітер ${w.now.wind} м/с<br>опади ${w.today.rain}%</div></div>`
-      : `<div class="between"><div><div class="big">${w.tomorrow.min}°…${w.tomorrow.max}°</div>
-      <div class="sub">${esc(state.place.name)} · завтра · ${esc(w.tomorrow.text)}</div></div>
-      <div class="sub" style="text-align:right">опади ${w.tomorrow.rain}%</div></div>`;
+    const d = off === 0 || lateNight();
+    $('#wx').innerHTML = `<div class="wx-temp">${d ? `${w.now.temp > 0 ? '+' : ''}${w.now.temp}°` : `${w.tomorrow.min}…${w.tomorrow.max}°`}</div>
+      <div class="wx-info"><b>${esc(d ? w.now.text : w.tomorrow.text)}</b><span>${esc(state.place.name)}${d ? ` · відчув. ${w.now.feels}°` : ''}</span>
+      <span>${d ? `${w.today.min}°…${w.today.max}° · вітер ${w.now.wind} м/с` : `опади ${w.tomorrow.rain}%`}</span></div>`;
   } catch (e) {
     $('#wx').innerHTML = `<div class="sub">Погода недоступна: ${esc(e.message)}</div>`;
   }
+  renderHero();
   renderOutfits();
 }
+
+// ---------- Картинка вгорі головної: ти в обраному outfit або щоденний кадр під інтерфейс ----------
+async function renderHero() {
+  const box = $('#heroMedia');
+  if (!box) return;
+  // 1) Якщо обраний outfit уже «вдягнутий» на тебе — показуємо тебе
+  const chosen = await db.get('diary', dayDate(state.dayOff));
+  if (chosen) {
+    const me = await kv.get(`look_chosen_${dayDate(state.dayOff)}_${chosen.ids.join('_')}`);
+    if (me) { box.innerHTML = `<img class="hero-person" src="${me}" alt="Ти в outfit">`; box.parentElement.classList.add('with-person'); return; }
+  }
+  box.parentElement.classList.remove('with-person');
+  // 2) Інакше — щоденний кадр під інтерфейс (бібліотека по 10 кадрів на тему, щодня наступний)
+  const t = themeId();
+  const day = Math.floor((Date.now() - DAY_SHIFT) / 864e5);
+  const img = `hero/${t}/${day % 10}.jpg`;
+  if ($('#heroMedia') === box) box.innerHTML = `<img class="hero-bg" src="${img}" alt="" onerror="this.remove()">`;
+}
+
 
 // ---------- Обраний outfit: показ і зміни ----------
 function renderChosen(box, chosen, off, forDate) {
@@ -509,6 +539,7 @@ async function showLook(cacheKey, items, auto) {
   const person = await kv.get('tryonPhoto');
   const { top, bottom } = lookParts(items);
   if (cached) {
+    if (cacheKey.startsWith('look_chosen_')) renderHero();
     box.innerHTML = `<img class="preview" src="${cached}" alt="" style="aspect-ratio:3/4;object-fit:cover;margin-top:10px" data-big="1">`;
     $('[data-big]', box).onclick = (e) => sheet(`<img class="preview" src="${e.target.src}" alt="" style="aspect-ratio:auto">`);
     return;
@@ -533,7 +564,7 @@ async function showLook(cacheKey, items, auto) {
         try { img = await tryOnLower(img, bottom.img, status); }
         catch (e) { note = 'Штани не вдалося приміряти: ' + e.message; }
       }
-      if (img !== me) await kv.set(cacheKey, img);
+      if (img !== me) { await kv.set(cacheKey, img); if (cacheKey.startsWith('look_chosen_')) renderHero(); }
       if ($('#lookBox')) {
         $('#lookBox').innerHTML = `<img class="preview" src="${img}" alt="" style="aspect-ratio:3/4;object-fit:cover;margin-top:10px">
           ${note ? `<div class="sub" style="margin-top:6px">${esc(note)}</div>` : ''}<div class="sub" style="margin-top:4px">Приблизний вигляд: колір і фасон — так, точна посадка й довжина — ні.</div>`;
@@ -2056,6 +2087,11 @@ function openProfile() {
   const p = state.profile;
   const STY = ['Streetwear', 'Old money', 'Класика', 'Casual', 'Мінімалізм', 'Спорт', 'Techwear'];
   const s = sheet(`<div class="h" style="margin-top:0">Профіль</div>
+    <label class="f" style="margin-top:6px">Інтерфейс програми</label>
+    <div class="themes" id="theme">${THEMES.map((t) => `<button class="theme-card ${normTheme(p.theme) === t.id ? 'picked' : ''}" data-t="${t.id}" style="background:${t.bg};color:${t.ink};border-color:${t.edge}">
+        <span class="sw" style="background:${t.accent}"></span><span class="sw" style="background:${t.gold}"></span>
+        <b style="font-family:${t.font}">${t.name}</b><small>${t.note}</small></button>`).join('')}
+      <button class="theme-card ${p.theme === 'auto' ? 'picked' : ''}" data-t="auto" style="background:#F6F4F0;color:#141414;border-color:#bbb"><span class="sw" style="background:linear-gradient(90deg,#F6F4F0 50%,#0E0E0F 50%)"></span><b>Як у телефоні</b><small>денна / нічна сама</small></button></div>
     <div class="card"><b>Ключ Claude API</b>
       <div class="sub" style="margin-top:4px">Потрібен, щоб Макс думав. Створюється на console.anthropic.com → API Keys. Зберігається тільки на цьому пристрої.</div>
       <input id="key" type="password" placeholder="sk-ant-…" value="${esc(ai.getKey())}" style="margin-top:8px"></div>
@@ -2100,29 +2136,14 @@ function openProfile() {
     <div class="card"><b>Ранкове сповіщення о 7:00</b>
       <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати outfits». Працює, коли FITLY додана на екран «Додому».</div>
       <button class="btn full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div></div>
-    <label class="f">Тема програми</label>
-    <div class="grid" id="theme" style="grid-template-columns:repeat(2,1fr)">${[['light', 'Денна', '#F6F4F0', '#141414'], ['dark', 'Нічна', '#0E0E0F', '#E9DCC4'], ['style', 'Мій стиль', (p.styleTheme || STYLE_DEFAULT).bg, (p.styleTheme || STYLE_DEFAULT).accent], ['luxe', 'Дорога', '#FBF8F2', '#B8955A']].map(([k, n, bg, ac]) =>
-      `<button class="g ${p.theme === k ? 'picked' : ''}" data-t="${k}" style="padding:12px;text-align:left;background:${bg};border-color:${ac}">
-        <div style="display:flex;gap:6px"><i style="width:18px;height:18px;border-radius:50%;background:${ac}"></i><i style="width:18px;height:18px;border-radius:50%;background:${bg};border:1px solid ${ac}"></i></div>
-        <div style="margin-top:8px;font-weight:600;color:${k === 'dark' ? '#F3F1EC' : '#1C1712'}">${n}</div></button>`).join('')}</div>
-    <button class="btn sm full" style="margin-top:8px" id="genStyleTheme">${p.styleTheme ? `Тема «${esc(p.styleTheme.name)}» — оновити з Максом` : 'Створити тему «Мій стиль» з Максом'}</button>
-    <button class="btn sm full" style="margin-top:6px;border:0" data-t-auto="1">${p.theme === 'auto' ? '✓ ' : ''}Як у телефоні (денна/нічна сама)</button>
     <div class="btns"><button class="btn" id="exp">Резервна копія</button><button class="btn" id="imp">Відновити</button></div>
     <button class="btn pri full" style="margin-top:14px" id="psave">Зберегти</button>`);
   const el = s.el;
   $('#p_sty', el).onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) b.classList.toggle('on'); };
-  $('#theme', el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (!b) return; el.querySelectorAll('#theme [data-t]').forEach((x) => x.classList.toggle('picked', x === b)); p.theme = b.dataset.t; applyTheme(); saveProfile(); };
-  $('[data-t-auto]', el).onclick = () => { p.theme = 'auto'; el.querySelectorAll('#theme [data-t]').forEach((x) => x.classList.remove('picked')); applyTheme(); saveProfile(); toast('Тема як у телефоні'); };
-  $('#genStyleTheme', el).onclick = async (e) => {
-    const b = e.target; b.disabled = true; b.innerHTML = '<span class="spin"></span> Макс підбирає кольори…';
-    try {
-      const r = await ai.styleTheme({ profile: p, items: state.items });
-      p.styleTheme = r; p.theme = 'style';
-      await saveProfile(); applyTheme();
-      b.textContent = `Тема «${r.name}» — оновити з Максом`; toast(r.reason || 'Тему створено');
-      el.querySelectorAll('#theme [data-t]').forEach((x) => x.classList.toggle('picked', x.dataset.t === 'style'));
-    } catch (err) { toast(err.message); b.textContent = 'Створити тему «Мій стиль» з Максом'; }
-    b.disabled = false;
+  $('#theme', el).onclick = (e) => {
+    const b = e.target.closest('[data-t]'); if (!b) return;
+    el.querySelectorAll('#theme [data-t]').forEach((x) => x.classList.toggle('picked', x === b));
+    p.theme = b.dataset.t; applyTheme(); saveProfile();
   };
   $('#shots', el).onclick = async () => {
     const files = await pickFiles({ multiple: true });

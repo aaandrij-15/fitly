@@ -58,7 +58,7 @@ async function markAllDirty() {
   const t = Date.now();
   for (const store of ['items', 'diary', 'kv']) {
     for (const k of await db.allKeys(store)) {
-      if (store === 'kv' && k === 'pushSub') continue;
+      if (store === 'kv' && (k === 'pushSub' || String(k).startsWith('hero_'))) continue;
       d[`${store}|${k}`] ||= { t, deleted: false };
     }
   }

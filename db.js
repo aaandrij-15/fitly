@@ -40,7 +40,7 @@ const keyOf = (store, value, key) => (key !== undefined ? key : store === 'items
 let onChange = () => {};
 export function onLocalChange(fn) { onChange = fn; }
 function mark(store, key, deleted = false) {
-  if (store === 'kv' && LOCAL_ONLY.has(key)) return;
+  if (store === 'kv' && (LOCAL_ONLY.has(key) || String(key).startsWith('hero_'))) return;
   const d = getDirty();
   d[`${store}|${key}`] = { t: Date.now(), deleted };
   setDirty(d);
