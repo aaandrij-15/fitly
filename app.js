@@ -17,7 +17,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const main = () => $('main');
 // Обличчя Макса: стандартне або своє з профілю
 let customMax = null;
-const maxFace = () => customMax || 'max2.jpg';
+const maxFace = () => customMax || 'max3.jpg';
 const NOPHOTO = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#EFECE6"/><text x="50" y="54" font-size="10" font-family="sans-serif" text-anchor="middle" fill="#7A766F">немає фото</text></svg>');
 // Фото, яке зникло з сайту магазину, замінюємо заглушкою
 document.addEventListener('error', (e) => { const t = e.target; if (t.tagName === 'IMG' && t.src !== NOPHOTO) t.src = NOPHOTO; }, true);
