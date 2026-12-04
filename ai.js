@@ -24,6 +24,7 @@ function textOf(msg) {
 }
 
 function friendly(err) {
+  if (err?.name === 'AbortError' || /abort/i.test(err?.constructor?.name || '') || /aborted/i.test(err?.message || '')) return new Error('Зупинено');
   const s = err?.status;
   if (s === 401) return new Error('Ключ Claude API не підходить. Перевір його в профілі.');
   if (s === 429) return new Error('Забагато запитів підряд. Зачекай хвилину й спробуй ще.');
@@ -33,21 +34,21 @@ function friendly(err) {
 }
 
 // Один запит. schema → відповідь гарантовано JSON. web → може шукати в інтернеті.
-export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000 }) {
+export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000, allowedDomains = [], signal }) {
   const c = client();
   const messages = [{ role: 'user', content }];
   const params = { model: MODEL, max_tokens: maxTokens, system, messages, output_config: { effort }, ...FALLBACK };
   if (schema) params.output_config.format = { type: 'json_schema', schema };
   if (web) {
     params.tools = [
-      { type: 'web_search_20260209', name: 'web_search', max_uses: 6 },
+      { type: 'web_search_20260209', name: 'web_search', max_uses: 8, ...(allowedDomains.length ? { allowed_domains: allowedDomains } : {}) },
       { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 4 },
     ];
   }
   let msg;
   try {
     for (let i = 0; i < 4; i++) {
-      msg = await c.beta.messages.stream(params).finalMessage();
+      msg = await c.beta.messages.stream(params, signal ? { signal } : undefined).finalMessage();
       if (msg.stop_reason !== 'pause_turn') break;
       messages.push({ role: 'assistant', content: msg.content });
     }
@@ -82,6 +83,7 @@ export function stylistSystem(profile, wardrobeText) {
 - Улюблені стилі: ${(p.styles || []).join(', ') || 'ще вивчаємо'}.
 - Профіль стилю (з його скрінів і правок): ${p.styleProfile || 'ще не сформований'}.
 - ЙОГО ТВЕРДІ ВПОДОБАННЯ (свідомий вибір, не відраджуй і не називай це помилкою — допомагай носити це якнайкраще: правильний розмір, тканина, довжина, з чим поєднати): ${p.firmLikes || '—'}.
+- Сумки, які йому подобаються: ${p.bagStyle || 'ще не вказано (поки сумок не носить)'}.
 - Аналіз фігури: ${p.bodyAnalysis || 'ще не робили'}.
 - Обличчя, колоротип, зачіска: ${p.faceAnalysis || 'ще не робили'}.
 - Зі свайпів: подобалось — ${(p.swipeLikes || []).slice(-15).join('; ') || '—'}; не подобалось — ${(p.swipeDislikes || []).slice(-15).join('; ') || '—'}.
@@ -270,8 +272,8 @@ export async function productPhotosByName(name, brand = '') {
 
 // ---------- Валіза ----------
 
-export async function packTrip({ profile, items, trip, weather }) {
-  return ask({
+export async function packTrip({ profile, items, trip, weather , signal }) {
+  return ask({ signal, 
     system: stylistSystem(profile, wardrobeText(items.filter((i) => !i.inWash))),
     content: `Збери мені валізу в поїздку ТІЛЬКИ з речей гардероба (id).
 Куди: ${trip.city}. Дати: ${trip.from} — ${trip.to} (${trip.days} дн.). Мета/плани: ${trip.purpose || 'звичайна поїздка'}. Багаж: ${trip.bag || 'не вказано'}.
@@ -316,18 +318,23 @@ const PICK_TASK = {
 Врахуй парфуми, які вже є в мене в гардеробі (розділ «Парфуми»), — не дублюй їх, а доповнюй.`,
   watch: `Підбери мені годинник під мій стиль і гардероб. Дай 3-4 варіанти: модель, колір циферблата, матеріал і колір корпусу та ремінця/браслета, розмір корпусу (мм) під моє зап'ястя і зріст, до яких образів з мого гардероба пасує (поле for), ціна, де купити (лише справжні посилання з пошуку).
 У поле details — порада, як поєднувати метал годинника з іншими аксесуарами й чохлом телефона. Врахуй годинники, які вже є в гардеробі.`,
+  outfit: `Підбери мені НОВИЙ outfit для покупки повністю (верх, низ, взуття, за потреби верхній одяг і аксесуари), під мій стиль, фігуру й зріст, з урахуванням того, що вже є в гардеробі (що можна не купувати — скажи, використовуючи мої речі).
+Для кожної речі — конкретний товар: назва, магазин, ціна, справжнє посилання на сторінку товару з пошуку. Для штанів — довжина L34/L36/Tall, для взуття — устілка в см.
+У поле for пиши роль речі (верх / низ / взуття / сумка…), у details — колір, тканина, крій і розмір для мене.`,
   belt: `Підбери мені ремінь (або два — повсякденний і класичний) під мої штани й джинси з гардероба. Для кожного: колір, матеріал, ширина (см), тип і колір пряжки, до чого носити (поле for), який розмір/довжину брати під мою талію, ціна, де купити (справжні посилання з пошуку).
 Правило: колір ременя — під взуття, метал пряжки — під годинник.`,
 };
 
-export async function pickAccessory({ kind, answers, profile, items }) {
-  return ask({
+export async function pickAccessory({ kind, answers, profile, items, stores = [], withBag = false, signal }) {
+  return ask({ signal, 
     system: stylistSystem(profile, wardrobeText(items)),
     content: `${PICK_TASK[kind]}
+${kind === 'outfit' ? (withBag ? 'Додай до outfit сумку з моїх вподобань.' : 'Без сумки.') + ' ' + storeRule(stores) : ''}
 Мої відповіді:
 ${answers}
 Поверни ТІЛЬКИ JSON: {"advice": "коротка порада Макса, 1-3 речення", "options": [{"name": "...", "for": "сезон/до чого", "why": "...", "details": "ноти / циферблат / ширина тощо", "price": "...", "url": "https://..." або ""}]}`,
     web: true,
+    allowedDomains: kind === 'outfit' ? stores.map((x) => STORES[x]).filter(Boolean) : [],
     effort: 'medium',
   });
 }
@@ -385,6 +392,43 @@ export async function analyzeFace({ profile, frames }) {
       beard: { type: 'string' }, glasses: { type: 'string' } } } });
 }
 
+// ---------- Магазини для пошуку ----------
+export const STORES = {
+  'Bershka': 'bershka.com', 'Zara': 'zara.com', 'Pull&Bear': 'pullandbear.com', 'Stradivarius': 'stradivarius.com',
+  'Massimo Dutti': 'massimodutti.com', 'H&M': 'hm.com', 'COS': 'cos.com', 'Reserved': 'reserved.com', 'Mango': 'mango.com',
+  'Nike': 'nike.com', 'Adidas': 'adidas.com', 'New Balance': 'newbalance.com', 'ASOS': 'asos.com',
+  'Answear': 'answear.ua', 'Intertop': 'intertop.ua', 'Rozetka': 'rozetka.com.ua', 'OLX': 'olx.ua', 'Vinted': 'vinted.com',
+};
+const storeRule = (stores) => (stores?.length
+  ? `Шукай ТІЛЬКИ в цих магазинах: ${stores.join(', ')} (сайти: ${stores.map((x) => STORES[x]).filter(Boolean).join(', ')}). Інші магазини не пропонуй.`
+  : 'Шукай в українських магазинах і на сайтах брендів, що доставляють в Україну (Zara, Bershka, Pull&Bear, H&M, Reserved, Answear, Intertop тощо), можна OLX/Vinted.');
+
+// ---------- «Повторити outfit» / знайти річ з фото ----------
+export async function findLook({ profile, items, photos, stores = [], note = '', budget = '' , signal }) {
+  const content = photos.map(dataUrlToBlock);
+  content.push({ type: 'text', text: `Це фото outfit, який мені сподобався (TikTok/Instagram/Pinterest тощо). ${note ? 'Мій коментар: ' + note : 'Знайди всі речі з фото.'}
+1) Визнач кожну річ на людині (верх, низ, взуття, верхній одяг, помітні аксесуари): тип, колір, тканина, крій, деталі.
+2) Для кожної знайди в інтернеті, де купити ТАКУ САМУ або максимально схожу. ${storeRule(stores)}${budget ? ' Бюджет за річ: ' + budget + '.' : ''}
+3) Давай лише справжні посилання на сторінки конкретних товарів із пошуку (не на головну сторінку магазину). 2-3 варіанти на річ, від найсхожішого.
+4) Врахуй мій розмір і зріст: для штанів — чи є довжина L34/L36/Tall, для взуття — устілка в см; скажи коротко.
+5) Окремо: що з цього вже є в моєму гардеробі (id), щоб не купувати двічі.
+Поверни ТІЛЬКИ JSON: {"items": [{"what": "назва речі", "details": "колір, тканина, крій", "have_id": "id речі з гардероба або порожньо",
+ "matches": [{"store": "...", "name": "...", "price": "...", "url": "https://...", "image_url": "пряме посилання на фото або порожньо", "similarity": "така сама|дуже схожа|схожа", "size_note": "..."}]}],
+ "tip": "коротка порада Макса: як носити цей outfit мені",
+ "title": "коротка назва outfit, 2-4 слова", "suits": "Так|Частково|Ні", "why": "чи пасує мені (фігура, зріст, колоротип, стиль), 1-3 речення",
+ "buy": "чи варто купувати і що в першу чергу, 1-2 речення", "total": "приблизна сума за всі речі, яких у мене немає"}` });
+  const r = await ask({ signal,  system: stylistSystem(profile, wardrobeText(items)), content, web: true, effort: 'medium', allowedDomains: stores.map((x) => STORES[x]).filter(Boolean) });
+  return { items: Array.isArray(r.items) ? r.items : [], tip: r.tip || '', title: r.title || '', suits: r.suits || '', why: r.why || '', buy: r.buy || '', total: r.total || '' };
+}
+
+// ---------- Сумки, які подобаються ----------
+export async function analyzeBags({ profile, photos }) {
+  const content = photos.map(dataUrlToBlock);
+  content.push({ type: 'text', text: 'Це сумки, які мені подобаються (чоловічі, на плече, квадратні або прямокутні). Коротко опиши мій смак у сумках: форма, розмір, матеріал, колір, фурнітура, як носити (на плече / через груди), до яких стилів пасують. 2-4 речення, від першої особи Макса.' });
+  const r = await ask({ system: stylistSystem(profile, ''), content, schema: { type: 'object', additionalProperties: false, required: ['summary'], properties: { summary: { type: 'string' } } }, effort: 'low' });
+  return r.summary;
+}
+
 // ---------- Образи на день ----------
 
 const OUTFITS_SCHEMA = {
@@ -411,14 +455,15 @@ const OUTFITS_SCHEMA = {
   },
 };
 
-export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge }) {
+export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge, withBag = false, signal }) {
   const available = items.filter((i) => !i.inWash);
-  return ask({
+  return ask({ signal, 
     system: stylistSystem(profile, wardrobeText(available)),
     content: `Підбери 3 образи на сьогодні ТІЛЬКИ з речей гардероба (бери їхні id).
 Погода: ${weather}
 Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
-Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.${challenge ? `
+Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.
+${withBag ? 'З СУМКОЮ: у кожен outfit додай сумку — з гардероба (Аксесуари, тип «Сумка / рюкзак»), якщо є; якщо немає — в extras опиши, яку сумку з його вподобань взяти (форма, колір, матеріал) і чому.' : 'БЕЗ сумки — сумку не пропонуй.'}${challenge ? `
 Активний челендж тижня (дотримуйся): ${challenge}.` : ''}
 Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ. Речі на байці/флісі — теплі, годяться і взимку. У спеку бери тонкі легкі тканини; щільну футболку — на прохолодніший день або коли не можна, щоб просвічувало.
 Аксесуари й парфуми з гардероба (розділи «Аксесуари», «Парфуми») можеш додавати в item_ids, а в extras коротко поясни, чому саме цей аромат і ці аксесуари, і чи пасує до образу телефон із чохлом.
@@ -429,11 +474,12 @@ export async function dailyOutfits({ profile, items, weather, dayType, walkMin, 
 
 // ---------- Оцінка речі в магазині ----------
 
-export async function evaluateShopItem({ profile, items, photos, price, note }) {
+export async function evaluateShopItem({ profile, items, photos, price, note, url = '' , signal }) {
   const content = photos.map(dataUrlToBlock);
+  if (url) content.push({ type: 'text', text: `Посилання на цю річ (відкрий сторінку через web_fetch і візьми звідти фото, склад, ціну, таблицю розмірів): ${url}` });
   content.push({
     type: 'text',
-    text: `Я в магазині. На фото річ${photos.length > 1 ? ' (і, можливо, етикетка зі складом/розміром)' : ''}. Ціна: ${price || 'не вказана'}. ${note || ''}
+    text: `${photos.length ? `Я в магазині. На фото річ${photos.length > 1 ? ' (і, можливо, етикетка зі складом/розміром)' : ''}.` : 'Оціни річ за посиланням вище.'} Ціна: ${price || 'не вказана'}. ${note || ''}
 Оціни її як мій стиліст. Обов'язково:
 1) чи пасує до мого стилю, фігури, кольорів;
 2) якість: тканина, чи буде кошлатитися, чи сяде після прання, чи варта ціни;
@@ -446,7 +492,7 @@ export async function evaluateShopItem({ profile, items, photos, price, note }) 
  "price_opinion": "...", "cheaper": [{"store": "...", "price": "...", "url": "..."}],
  "outfits": [{"title": "...", "item_ids": ["..."], "why": "..."}]}`,
   });
-  return ask({ system: stylistSystem(profile, wardrobeText(items)), content, web: true, effort: 'medium' });
+  return ask({ signal,  system: stylistSystem(profile, wardrobeText(items)), content, web: true, effort: 'medium' });
 }
 
 // ---------- Вивчення стилю за скрінами ----------
@@ -473,7 +519,7 @@ export async function analyzeStyle({ profile, photos }) {
 
 // ---------- Чат ----------
 
-export function chatStream({ profile, items, history, onText, context = '' }) {
+export function chatStream({ profile, items, history, onText, context = '', signal }) {
   const c = client();
   const stream = c.beta.messages.stream({
     model: MODEL,
@@ -487,7 +533,7 @@ ${context || '—'}` },
     output_config: { effort: 'low' },
     tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 4 }],
     ...FALLBACK,
-  });
+  }, signal ? { signal } : undefined);
   stream.on('text', (t) => onText(t));
   return stream.finalMessage().catch((e) => { throw friendly(e); });
 }
