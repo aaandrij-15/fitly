@@ -1649,7 +1649,7 @@ let chatSend = null;
 async function viewChat() {
   const m = main();
   const msgs = (await kv.get('chat')) || [];
-  m.innerHTML = `<div class="between" style="padding-bottom:10px;border-bottom:1px solid var(--line)"><div class="row"><div class="ava" style="width:42px;height:42px"><img src="${maxFace()}" alt="Макс"></div>
+  m.innerHTML = `<div class="between chat-top"><div class="row"><div class="ava" style="width:42px;height:42px"><img src="${maxFace()}" alt="Макс"></div>
       <div><b>Макс</b><div class="sub" style="font-size:12px">твій стиліст</div></div></div>
       <button class="btn sm" id="clear">Нова розмова</button></div>
     <div class="chips" id="quick">${QUICK.map(([t], i) => `<button class="chip" data-q="${i}">${t}</button>`).join('')}</div>
