@@ -334,7 +334,7 @@ ${kind === 'outfit' ? (withBag ? 'Додай до outfit сумку з моїх 
 ${answers}
 Поверни ТІЛЬКИ JSON: {"advice": "коротка порада Макса, 1-3 речення", "options": [{"name": "...", "for": "сезон/до чого", "why": "...", "details": "ноти / циферблат / ширина тощо", "price": "...", "url": "https://..." або ""}]}`,
     web: true,
-    allowedDomains: kind === 'outfit' ? stores.map((x) => STORES[x]).filter(Boolean) : [],
+    allowedDomains: kind === 'outfit' ? stores.flatMap((x) => [].concat(STORES[x] || [])) : [],
     effort: 'medium',
   });
 }
@@ -395,12 +395,12 @@ export async function analyzeFace({ profile, frames }) {
 // ---------- Магазини для пошуку ----------
 export const STORES = {
   'Bershka': 'bershka.com', 'Zara': 'zara.com', 'Pull&Bear': 'pullandbear.com', 'Stradivarius': 'stradivarius.com',
-  'Massimo Dutti': 'massimodutti.com', 'H&M': 'hm.com', 'COS': 'cos.com', 'Reserved': 'reserved.com', 'Mango': 'mango.com',
+  'Massimo Dutti': 'massimodutti.com', 'H&M': 'hm.com', 'COS': 'cos.com', 'Reserved': 'reserved.com', 'LC Waikiki': ['lcw.com', 'lcwaikiki.com', 'lcwaikiki.ua'], 'Mango': 'mango.com',
   'Nike': 'nike.com', 'Adidas': 'adidas.com', 'New Balance': 'newbalance.com', 'ASOS': 'asos.com',
   'Answear': 'answear.ua', 'Intertop': 'intertop.ua', 'Rozetka': 'rozetka.com.ua', 'OLX': 'olx.ua', 'Vinted': 'vinted.com',
 };
 const storeRule = (stores) => (stores?.length
-  ? `Шукай ТІЛЬКИ в цих магазинах: ${stores.join(', ')} (сайти: ${stores.map((x) => STORES[x]).filter(Boolean).join(', ')}). Інші магазини не пропонуй.`
+  ? `Шукай ТІЛЬКИ в цих магазинах: ${stores.join(', ')} (сайти: ${stores.flatMap((x) => [].concat(STORES[x] || [])).join(', ')}). Інші магазини не пропонуй.`
   : 'Шукай в українських магазинах і на сайтах брендів, що доставляють в Україну (Zara, Bershka, Pull&Bear, H&M, Reserved, Answear, Intertop тощо), можна OLX/Vinted.');
 
 // ---------- «Повторити outfit» / знайти річ з фото ----------
@@ -417,7 +417,7 @@ export async function findLook({ profile, items, photos, stores = [], note = '',
  "tip": "коротка порада Макса: як носити цей outfit мені",
  "title": "коротка назва outfit, 2-4 слова", "suits": "Так|Частково|Ні", "why": "чи пасує мені (фігура, зріст, колоротип, стиль), 1-3 речення",
  "buy": "чи варто купувати і що в першу чергу, 1-2 речення", "total": "приблизна сума за всі речі, яких у мене немає"}` });
-  const r = await ask({ signal,  system: stylistSystem(profile, wardrobeText(items)), content, web: true, effort: 'medium', allowedDomains: stores.map((x) => STORES[x]).filter(Boolean) });
+  const r = await ask({ signal,  system: stylistSystem(profile, wardrobeText(items)), content, web: true, effort: 'medium', allowedDomains: stores.flatMap((x) => [].concat(STORES[x] || [])) });
   return { items: Array.isArray(r.items) ? r.items : [], tip: r.tip || '', title: r.title || '', suits: r.suits || '', why: r.why || '', buy: r.buy || '', total: r.total || '' };
 }
 
