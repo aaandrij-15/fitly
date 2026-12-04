@@ -1,0 +1,22 @@
+name: Бажане FITLY — ціни й наявність
+on:
+  schedule:
+    # Щодня близько 10:00 за Києвом (07:00 UTC). Те, що вже перевірене сьогодні, скрипт пропускає.
+    - cron: "0 7 * * *"
+  workflow_dispatch:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install anthropic==2.17.0 pywebpush==2.0.3
+      - run: python push/wishwatch.py
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          SUPABASE_SERVICE_KEY: ${{ secrets.SUPABASE_SERVICE_KEY }}
+          VAPID_PRIVATE: ${{ secrets.VAPID_PRIVATE }}
+          PUSH_SUBSCRIPTION: ${{ secrets.PUSH_SUBSCRIPTION }}

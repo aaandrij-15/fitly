@@ -1137,7 +1137,7 @@ function viewWishTab() {
     <div class="sub">Outfits, які хочеш зібрати, і речі, за якими Макс стежить: ціна, знижки, наявність твого розміру.</div>
     <div id="wishOutfits"></div>
     <div id="wish"></div>
-    <div class="sub" style="font-size:12px;margin:6px 2px 0">Макс перевіряє ціни раз на день, коли відкриваєш FITLY (і після ранкового сповіщення). Коли річ подешевшає або з'явиться в наявності — прийде сповіщення.</div>`;
+    <div class="sub" style="font-size:12px;margin:6px 2px 0">Макс перевіряє ціни щодня близько 10:00 — навіть коли FITLY закрита. Подешевшало або з'явилось у наявності — прийде сповіщення.</div>`;
   bindShopSeg();
   renderWishOutfits();
   renderWish();
