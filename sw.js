@@ -1,5 +1,5 @@
 // Зберігає файли програми, щоб вона відкривалась швидко й без інтернету (гардероб і так лежить на пристрої).
-const CACHE = 'fitly-v68';
+const CACHE = 'fitly-v69';
 const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'ai.js', 'images.js', 'weather.js', 'tryon.js', 'sync.js', 'max6.jpg', 'icon3.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {

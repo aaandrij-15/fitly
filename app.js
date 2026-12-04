@@ -1190,6 +1190,64 @@ async function bagToggle(cb, after, noRemember = false) {
   after && after();
 }
 
+// ---------- Мій стиль: усі скріни (кожен — окремий запис, щоб синхронізувалися по одному) ----------
+async function addStyleShots(photos) {
+  const ids = (await kv.get('styleShots')) || [];
+  for (const ph of photos) {
+    const id = 'shot_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+    const blob = await (await fetch(ph)).blob();
+    await kv.set(id, { img: await fileToJpeg(blob, 720, 0.78), date: today() });
+    ids.push(id);
+  }
+  await kv.set('styleShots', ids);
+}
+
+async function styleGallery() {
+  const p = state.profile;
+  const ids = (await kv.get('styleShots')) || [];
+  const shots = (await Promise.all(ids.map(async (id) => ({ id, ...((await kv.get(id)) || {}) })))).filter((x) => x.img).reverse();
+  const bags = (await kv.get('bagRefs')) || [];
+  const list = (arr) => (arr || []).length ? `<ul style="margin:6px 0 0;padding-left:18px">${arr.slice().reverse().map((x) => `<li>${esc(x)}</li>`).join('')}</ul>` : '<div class="sub">—</div>';
+  const s = sheet(`<div class="h" style="margin-top:0">Мій стиль</div>
+    ${p.styleProfile ? `<div class="card"><b>Що Макс зрозумів</b><div class="sub" style="margin-top:6px;color:var(--ink)">${esc(p.styleProfile)}</div></div>` : ''}
+    <div class="between" style="margin-top:12px"><b>Мої скріни (${shots.length})</b><button class="btn sm" id="sgAdd">+ Додати</button></div>
+    ${shots.length ? `<div class="shots">${shots.map((x) => `<button class="shot" data-id="${x.id}"><img src="${x.img}" alt="" loading="lazy"><span>${esc(x.date || '')}</span></button>`).join('')}</div>`
+      : '<div class="sub" style="margin-top:6px">Тут будуть усі скріни outfits, які ти завантажиш.</div>'}
+    <div class="card" style="margin-top:12px"><b>Сумки, які подобаються (${bags.length})</b>
+      ${bags.length ? `<div class="thumbs">${bags.map((r) => `<img src="${r}" alt="" data-big="1">`).join('')}</div>` : '<div class="sub">—</div>'}
+      ${p.bagStyle ? `<div class="sub" style="margin-top:6px;color:var(--ink)">${esc(p.bagStyle)}</div>` : ''}</div>
+    <div class="card"><b>Свайпи: подобалось</b>${list(p.swipeLikes)}<b style="display:block;margin-top:10px">Не подобалось</b>${list(p.swipeDislikes)}</div>
+    ${p.firmLikes ? `<div class="card"><b>Що я люблю</b><div class="sub" style="margin-top:6px;color:var(--ink)">${esc(p.firmLikes)}</div></div>` : ''}`);
+  s.el.querySelectorAll('[data-big]').forEach((im) => (im.onclick = () => sheet(`<img class="preview" src="${im.src}" alt="" style="aspect-ratio:auto">`)));
+  s.el.querySelectorAll('.shot').forEach((b) => (b.onclick = () => {
+    const x = shots.find((z) => z.id === b.dataset.id);
+    const v = sheet(`<img class="preview" src="${x.img}" alt="" style="aspect-ratio:auto"><div class="sub" style="margin-top:6px">Додано ${esc(x.date || '')}</div>
+      <div class="btns"><button class="btn" id="shAsk">Повторити цей outfit</button><button class="btn" id="shDel">Видалити</button></div>`);
+    $('#shDel', v.el).onclick = async () => {
+      if (!confirm('Видалити цей скрін?')) return;
+      await kv.set('styleShots', ((await kv.get('styleShots')) || []).filter((i) => i !== x.id));
+      await db.del('kv', x.id);
+      v.close(); s.close(); styleGallery();
+    };
+    $('#shAsk', v.el).onclick = () => { v.close(); s.close(); openChatWith('Хочу outfit як на цьому скріні — що з мого гардероба підійде і чого бракує?', [x.img]); };
+  }));
+  $('#sgAdd', s.el).onclick = async () => {
+    const files = await pickFiles({ multiple: true });
+    if (!files.length) return;
+    const photos = [];
+    for (const f of files) photos.push(await fileToJpeg(f, 900, 0.8));
+    await addStyleShots(photos);
+    s.close(); styleGallery();
+    toast(`Збережено ${photos.length} скрін(и). Макс вивчає смак…`);
+    try {
+      const r = await ai.analyzeStyle({ profile: p, photos: photos.slice(0, 12) });
+      p.styleProfile = `${r.summary} Стилі: ${r.styles.join(', ')}. Кольори: ${r.colors.join(', ')}. Силуети: ${r.silhouettes}. Ключові речі: ${r.key_items.join(', ')}. Уникати: ${r.avoid.join(', ')}.`;
+      await saveProfile();
+      toast('Твій стиль оновлено');
+    } catch (e) { toast(e.message || 'Макс не зміг проаналізувати'); }
+  };
+}
+
 async function bagsSheet(onDone) {
   const p = state.profile;
   const refs = (await kv.get('bagRefs')) || [];
@@ -1749,10 +1807,10 @@ function voice() {
   }
 }
 
-async function openChatWith(text) {
+async function openChatWith(text, imgs = []) {
   state.tab = 'chat';
   render();
-  setTimeout(() => sendChat(text, []), 50);
+  setTimeout(() => sendChat(text, imgs), 50);
 }
 
 // Що Макс має знати «зараз»: дата, погода сьогодні/завтра, обрані outfits, що носив останнім часом
@@ -2154,7 +2212,8 @@ function openProfile() {
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
       <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
       <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button>
-      <button class="btn full" style="margin-top:8px" id="bagsBtn">Сумки, які подобаються${p.bagStyle ? ' ✓' : ''}</button></div>
+      <button class="btn full" style="margin-top:8px" id="bagsBtn">Сумки, які подобаються${p.bagStyle ? ' ✓' : ''}</button>
+      <button class="btn pri full" style="margin-top:8px" id="styleMore">Детальніше: усі мої скріни</button></div>
     <div class="card" id="cloudCard"></div>
     <div class="card"><b>Аналіз фігури й обличчя</b>
       <div class="sub" style="margin-top:4px">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
@@ -2179,14 +2238,16 @@ function openProfile() {
     $('#sp', el).innerHTML = loading('Макс вивчає твій смак…');
     try {
       const photos = [];
-      for (const f of files.slice(0, 12)) photos.push(await fileToJpeg(f, 900, 0.8));
-      const r = await ai.analyzeStyle({ profile: p, photos });
+      for (const f of files) photos.push(await fileToJpeg(f, 900, 0.8));
+      await addStyleShots(photos); // зберігаємо всі скріни — їх видно в «Детальніше»
+      const r = await ai.analyzeStyle({ profile: p, photos: photos.slice(0, 12) });
       p.styleProfile = `${r.summary} Стилі: ${r.styles.join(', ')}. Кольори: ${r.colors.join(', ')}. Силуети: ${r.silhouettes}. Ключові речі: ${r.key_items.join(', ')}. Уникати: ${r.avoid.join(', ')}.`;
       $('#sp', el).textContent = p.styleProfile;
       await saveProfile();
       toast('Твій стиль збережено. Можеш поправити в чаті.');
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
   };
+  $('#styleMore', el).onclick = () => styleGallery();
   $('#exp', el).onclick = exportBackup;
   renderCloud($('#cloudCard', el));
   $('#pushBtn', el).onclick = () => enablePush($('#pushOut', el));
