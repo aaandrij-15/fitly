@@ -95,6 +95,14 @@ const I = {
   chat: '<svg class="i" viewBox="0 0 24 24"><path d="M4 5h16v11H9l-5 4z"/></svg>',
   mic: '<svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/></svg>',
   send: '<svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M5 12h14M13 6l6 6-6 6"/></svg>',
+  spark: '<svg class="i" viewBox="0 0 24 24"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z"/></svg>',
+  copy: '<svg class="i" viewBox="0 0 24 24"><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V5a1 1 0 0 0-1-1H5a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h3"/></svg>',
+  shirt: '<svg class="i" viewBox="0 0 24 24"><path d="M8 4l-5 3 2 4 2-1v10h10V10l2 1 2-4-5-3a4 4 0 0 1-8 0z"/></svg>',
+  search: '<svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6"/><path d="M20 20l-4.5-4.5"/></svg>',
+  drop: '<svg class="i" viewBox="0 0 24 24"><rect x="7" y="9" width="10" height="12" rx="2"/><path d="M10 9V6h4v3M12 3v3"/></svg>',
+  clock: '<svg class="i" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><path d="M12 10v2l1.5 1M9 7.5 9.5 3h5l.5 4.5M9 16.5l.5 4.5h5l.5-4.5"/></svg>',
+  belt: '<svg class="i" viewBox="0 0 24 24"><path d="M2 10h20v4H2z"/><rect x="9" y="8" width="6" height="8" rx="1"/><path d="M12 12h3"/></svg>',
+  heart: '<svg class="i" viewBox="0 0 24 24"><path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.9 3.7 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.8 1.2-1.7 2.8-2.8 4.8-2.8 3.5 0 5.8 3.4 4.5 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/></svg>',
   clip: '<svg class="i" viewBox="0 0 24 24" style="width:20px;height:20px"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3"/></svg>',
 };
 
@@ -1193,15 +1201,12 @@ async function viewShop() {
   if (state.shopTab === 'wish') return viewWishTab();
   const m = main();
   const hist = (await kv.get('shop_history')) || [];
+  const open = state.evalOpen || shopPhotos.length || state.shopUrl;
+  const tile = (id, icon, title, sub, attr = '') => `<button class="stile" ${id ? `id="${id}"` : ''} ${attr}>${icon}<b>${title}</b><span>${sub}</span></button>`;
   m.innerHTML = `${header('', '')}
     ${shopSeg()}
-    <div class="card"><b>Що купити зараз</b>
-      <div class="sub" style="margin-top:4px">Макс знайде річ, яка найбільше потрібна твоєму гардеробу, з посиланнями там, де є твій розмір</div>
-      <button class="btn pri full" style="margin-top:10px" id="nextBuy">Знайти найпотрібнішу річ</button></div>
-    <div class="card"><b>Повторити outfit / знайти річ з фото</b>
-      <div class="sub" style="margin-top:4px">Скрін з TikTok, Instagram, Pinterest — Макс визначить кожну річ і дасть посилання, де купити таку саму</div>
-      <button class="btn pri full" style="margin-top:10px" id="findLook">${I.cam} Повторити outfit</button></div>
-    <div class="card"><b>Оцінити річ</b>
+    <button class="stile big" id="evalTile">${I.cam}<b>Оцінити річ</b><span>фото речі, етикетка, ти в примірочній або посилання — якість, розмір, ціна</span></button>
+    <div class="card" id="evalCard" style="display:${open ? 'block' : 'none'}"><b>Оцінити річ</b>
       <div class="sub" style="margin-top:4px">Можна разом: фото речі, фото етикетки, фото тебе в цій речі з примірочної <b>і</b> посилання на неї в магазині</div>
       <button class="btn full" style="margin-top:8px" id="pick">${I.cam} Фото: річ, етикетка, я в ній</button>
       <div class="thumbs" id="th">${shopPhotos.map((p) => `<img src="${p}" alt="">`).join('')}</div>
@@ -1211,17 +1216,28 @@ async function viewShop() {
       <div class="btns"><button class="btn" id="clr">Очистити</button><button class="btn pri" id="eval">Оцінити</button></div>
     </div>
     <div id="res"></div>
-    <div id="budget"></div>
-    <div class="card"><b>Підібрати</b><div class="sub" style="margin-top:4px">Макс підбере під твій стиль і гардероб, з цінами й посиланнями</div>
-      <div class="btns"><button class="btn sm" data-pick-kind="perfume">Парфуми</button><button class="btn sm" data-pick-kind="watch">Годинник</button><button class="btn sm" data-pick-kind="belt">Ремінь</button></div>
-      <button class="btn full" style="margin-top:8px" data-pick-kind="outfit">Новий outfit для покупки</button></div>
-    <div class="card"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «чорна куртка до 3000 грн мого розміру»</div>
+    <div class="stiles">
+      ${tile('nextBuy', I.spark, 'Що купити зараз', 'найпотрібніша річ')}
+      ${tile('findLook', I.copy, 'Повторити outfit', 'зі скріну TikTok')}
+      ${tile('', I.shirt, 'Новий outfit', 'під покупку', 'data-pick-kind="outfit"')}
+      ${tile('searchTile', I.search, 'Шукати онлайн', 'що завгодно')}
+      ${tile('', I.drop, 'Парфуми', 'на всі сезони', 'data-pick-kind="perfume"')}
+      ${tile('', I.clock, 'Годинник', 'під стиль', 'data-pick-kind="watch"')}
+      ${tile('', I.belt, 'Ремінь', 'під взуття', 'data-pick-kind="belt"')}
+      ${tile('wishTile', I.heart, 'Бажане', 'стежу за цінами')}
+    </div>
+    <div class="card" id="searchCard" style="display:${state.searchOpen ? 'block' : 'none'}"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «чорна куртка до 3000 грн мого розміру»</div>
       <div id="findStores"></div>
       <div class="row" style="margin-top:8px"><input id="q" placeholder="Що шукаємо?"><button class="btn pri sm" id="find">Знайти</button></div></div>
-    ${hist.length ? `<div class="h2">Нещодавно оцінював</div>${hist.slice(0, 10).map((h, k) => `<button class="card" style="width:100%;text-align:left;display:flex;gap:12px;align-items:center;margin-top:8px" data-h="${k}">
-      <img src="${h.thumb}" style="width:54px;height:54px;object-fit:cover;border-radius:10px"><div><b>${esc(h.r.verdict)} · ${esc(h.r.score)}/10</b><div class="sub">${esc(h.r.summary || '')}</div></div></button>`).join('')}` : ''}`;
+    <div id="budget"></div>
+    ${hist.length ? `<div class="h2">Нещодавно оцінював</div><div class="hscroll">${hist.slice(0, 12).map((h, k) => `<button class="hcard" data-h="${k}">
+      <img src="${h.thumb}" alt=""><b>${esc(h.r.score)}/10</b><span>${esc(h.r.verdict)}</span></button>`).join('')}</div>` : ''}`;
+  const toggle = (id, key) => { state[key] = !state[key]; const c = $('#' + id); c.style.display = state[key] ? 'block' : 'none'; if (state[key]) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  $('#evalTile').onclick = () => { state.evalOpen = !(state.evalOpen || shopPhotos.length || state.shopUrl); $('#evalCard').style.display = state.evalOpen ? 'block' : 'none'; if (state.evalOpen) $('#evalCard').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+  $('#searchTile').onclick = () => { toggle('searchCard', 'searchOpen'); if (state.searchOpen) setTimeout(() => $('#q')?.focus(), 300); };
+  $('#wishTile').onclick = () => { state.shopTab = 'wish'; window.scrollTo(0, 0); viewShop(); };
   $('#pick').onclick = shopPick;
-  $('#clr').onclick = () => { shopPhotos = []; state.shopUrl = ''; viewShop(); };
+  $('#clr').onclick = () => { shopPhotos = []; state.shopUrl = ''; state.evalOpen = false; viewShop(); };
   $('#shopUrl').oninput = (e) => { state.shopUrl = e.target.value.trim(); };
   $('#findLook').onclick = () => findLookSheet();
   $('#nextBuy').onclick = () => nextBuySheet();
