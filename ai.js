@@ -86,6 +86,7 @@ export function stylistSystem(profile, wardrobeText) {
 - Сумки, які йому подобаються: ${p.bagStyle || 'ще не вказано (поки сумок не носить)'}.
 - Аналіз фігури: ${p.bodyAnalysis || 'ще не робили'}.
 - Обличчя, колоротип, зачіска: ${p.faceAnalysis || 'ще не робили'}.
+- Підбір зачіски: ${p.hairAnalysis || 'ще не робили'}.
 - Зі свайпів: подобалось — ${(p.swipeLikes || []).slice(-15).join('; ') || '—'}; не подобалось — ${(p.swipeDislikes || []).slice(-15).join('; ') || '—'}.
 - Додатково: ${p.notes || '—'}.
 - Завжди при ньому: ${p.always || 'не вказано'} (і речі з типом «Телефон / чохол» у гардеробі). Телефон у руці — частина образу: в образах коротко кажи, чи пасує телефон із чохлом до цього образу (колір, матеріал, стиль, метал аксесуарів) — до яких образів пасує більше, до яких менше; якщо часто не пасує — порадь, який чохол варто мати другим.
@@ -439,6 +440,27 @@ export async function analyzeBags({ profile, photos }) {
   content.push({ type: 'text', text: 'Це сумки, які мені подобаються (чоловічі, на плече, квадратні або прямокутні). Коротко опиши мій смак у сумках: форма, розмір, матеріал, колір, фурнітура, як носити (на плече / через груди), до яких стилів пасують. 2-4 речення, від першої особи Макса.' });
   const r = await ask({ system: stylistSystem(profile, ''), content, schema: { type: 'object', additionalProperties: false, required: ['summary'], properties: { summary: { type: 'string' } } }, effort: 'low' });
   return r.summary;
+}
+
+// ---------- Підбір зачіски (відео 360° голови) ----------
+export async function pickHairstyle({ profile, items, frames, signal }) {
+  const content = frames.map(dataUrlToBlock);
+  content.push({ type: 'text', text: `Це кадри з мого відео 360° голови з теперішньою зачіскою (спереду, з боків, ззаду, згори).
+Як професійний барбер і стиліст:
+1) Опиши мою теперішню зачіску й волосся: довжина зверху/з боків/ззаду, густота, текстура (пряме/хвилясте), напрям росту, вихори, лінія росту волосся, що зараз не так.
+2) Форма обличчя й голови, пропорції (лоб, вилиці, щелепа), що підкреслити, що збалансувати.
+3) Підбери 3 зачіски, які найбільше пасують і до обличчя, і до мого стилю в одязі (дивись мої улюблені стилі й гардероб), і до мого зросту/фігури. Перша — найкраща.
+   Для кожної: назва, чому саме мені, що конкретно сказати барберу (довжина в см/насадки, фейд/ножиці, як оформити чубчик і потилицю), як укладати щодня (засіб і як), як часто стригтись, до яких моїх outfits пасує.
+4) Чого уникати і чому. Без оцінок зовнішності — тільки поради.` });
+  return ask({ signal, system: stylistSystem(profile, wardrobeText(items)), content, effort: 'medium', schema: { type: 'object', additionalProperties: false,
+    required: ['current', 'face', 'options', 'avoid', 'summary'],
+    properties: {
+      current: { type: 'string', description: 'Теперішня зачіска й волосся' }, face: { type: 'string', description: 'Форма обличчя й голови' },
+      summary: { type: 'string', description: '2-3 речення від Макса: головна порада' },
+      options: { type: 'array', items: { type: 'object', additionalProperties: false, required: ['name', 'why', 'barber', 'styling', 'maintenance', 'outfits'],
+        properties: { name: { type: 'string' }, why: { type: 'string' }, barber: { type: 'string' }, styling: { type: 'string' }, maintenance: { type: 'string' }, outfits: { type: 'string' } } } },
+      avoid: { type: 'array', items: { type: 'string' } },
+    } } });
 }
 
 // ---------- Образи на день ----------

@@ -1880,6 +1880,53 @@ async function enablePush(out) {
   } catch (e) { out.innerHTML = errBox(e); }
 }
 
+// ---------- Підбір зачіски ----------
+function hairHtml(r) {
+  return `<div class="card"><b>Твоя зачіска зараз</b><div class="sub" style="color:var(--ink);margin-top:4px">${esc(r.current)}</div>
+      <div style="margin-top:10px"><b>Обличчя</b></div><div class="sub" style="color:var(--ink);margin-top:3px">${esc(r.face)}</div></div>
+    <div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.summary)}</div></div>
+    ${r.options.map((o, i) => `<div class="card"><b>${i === 0 ? '★ ' : ''}${esc(o.name)}</b>
+      <div class="sub" style="color:var(--ink);margin-top:4px">${esc(o.why)}</div>
+      <div style="margin-top:8px"><b>Сказати барберу</b></div><div class="sub" style="color:var(--ink);margin-top:3px">${esc(o.barber)}</div>
+      <div style="margin-top:8px"><b>Укладка</b></div><div class="sub" style="color:var(--ink);margin-top:3px">${esc(o.styling)}</div>
+      <div class="sub" style="margin-top:6px">Стригтись: ${esc(o.maintenance)} · До outfits: ${esc(o.outfits)}</div></div>`).join('')}
+    ${r.avoid?.length ? `<div class="card"><b>Чого уникати</b>${r.avoid.map((x) => `<div class="sub" style="color:var(--ink);margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : ''}`;
+}
+
+function hairSheet() {
+  const p = state.profile;
+  const s = sheet(`<div class="h" style="margin-top:0">Підібрати зачіску</div>
+    <div class="card sub" style="color:var(--ink);line-height:1.5">Як зняти відео 360°: волосся як зазвичай, без шапки, денне світло. Телефон на рівні очей за ~50 см.
+      Повільно повернись навколо (або попроси когось обійти тебе): спереду → бік → потилиця → інший бік, і нахили голову, щоб було видно верх. 15–20 секунд.<br><br>
+      На iPhone 17 Pro для відео в FITLY вимкни HDR: Налаштування → Камера → Запис відео → «HDR-відео». Або просто зроби 5 фото: спереду, обидва боки, ззаду, згори.</div>
+    <button class="btn pri full" style="margin-top:10px" id="hrPick">${I.cam} Вибрати відео або фото</button>
+    ${p.hairResult ? '<button class="btn full" style="margin-top:8px" id="hrSee">Мій останній підбір</button>' : ''}
+    <div id="hrRes"></div>`);
+  $('#hrSee', s.el) && ($('#hrSee', s.el).onclick = () => { $('#hrRes', s.el).innerHTML = hairHtml(p.hairResult); });
+  $('#hrPick', s.el).onclick = async () => {
+    const files = await pickFiles({ multiple: true, accept: 'image/*,video/*' });
+    if (!files.length) return;
+    const res = $('#hrRes', s.el);
+    res.innerHTML = loading('Беру кадри…');
+    try {
+      let frames = [];
+      for (const f of files.slice(0, 8)) {
+        if (f.type.startsWith('video/')) frames.push(...(await videoFrames(f, 8, 1280)));
+        else frames.push(await fileToJpeg(f, 1280, 0.85));
+      }
+      frames = frames.slice(0, 10);
+      const st = stopper();
+      res.innerHTML = `<div class="thumbs">${frames.map((x) => `<img src="${x}" alt="">`).join('')}</div>${loading('Макс аналізує волосся й обличчя…')}${st.html}`;
+      st.bind(res);
+      const r = await ai.pickHairstyle({ signal: st.signal, profile: p, items: state.items, frames });
+      p.hairResult = r;
+      p.hairAnalysis = `Зараз: ${r.current} Найкраще: ${r.options.map((o) => o.name).join(', ')}. Уникати: ${(r.avoid || []).join('; ')}.`;
+      await saveProfile();
+      res.innerHTML = hairHtml(r) + '<div class="sub" style="text-align:center;margin-top:8px">Збережено — Макс пам\'ятає твою зачіску. Відео й кадри не збережені.</div>';
+    } catch (e) { res.innerHTML = e.message === 'Зупинено' ? '<div class="sub">Зупинено</div>' : errBox(e); }
+  };
+}
+
 // Повний перегляд збереженого аналізу
 function analysisHtml(kind, r) {
   const L = (t, a) => (a?.length ? `<div style="margin-top:10px"><b>${t}</b>${a.map((x) => `<div class="sub" style="color:var(--ink);margin-top:3px">• ${esc(x)}</div>`).join('')}</div>` : '');
@@ -2037,6 +2084,7 @@ function openProfile() {
     <div class="card"><b>Аналіз фігури й обличчя</b>
       <div class="sub" style="margin-top:4px">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
       <div class="btns"><button class="btn sm" id="anBody">Фігура</button><button class="btn sm" id="anFace">Обличчя й зачіска</button></div>
+      <button class="btn pri full" style="margin-top:8px" id="anHair">✂ Підібрати зачіску${p.hairResult ? ' (є підбір)' : ''}</button>
       ${p.bodyAnalysis || p.faceAnalysis ? `<div class="btns">${p.bodyAnalysis ? '<button class="btn sm" id="seeBody">Мій аналіз фігури</button>' : ''}${p.faceAnalysis ? '<button class="btn sm" id="seeFace">Мій аналіз обличчя</button>' : ''}</div>` : ''}</div>
     <div class="card"><b>Ранкове сповіщення о 7:00</b>
       <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати outfits». Працює, коли FITLY додана на екран «Додому».</div>
@@ -2065,6 +2113,7 @@ function openProfile() {
   renderCloud($('#cloudCard', el));
   $('#pushBtn', el).onclick = () => enablePush($('#pushOut', el));
   $('#anBody', el).onclick = () => analysisFlow('body');
+  $('#anHair', el).onclick = () => hairSheet();
   $('#seeBody', el) && ($('#seeBody', el).onclick = () => showAnalysis('body'));
   $('#seeFace', el) && ($('#seeFace', el).onclick = () => showAnalysis('face'));
   $('#anFace', el).onclick = () => analysisFlow('face');
