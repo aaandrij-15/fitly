@@ -1772,6 +1772,22 @@ async function chatContext() {
   return lines.join('\n');
 }
 
+// Мітки [[подобається: …]] / [[не подобається: …]] у відповіді Макса: ховаємо й записуємо в профіль
+const TAG_RE = /\[\[\s*(не\s+)?подобається\s*:\s*([^\]]+?)\s*\]\]/gi;
+const stripTags = (t) => t.replace(TAG_RE, '').replace(/\[\[[^\]]*$/, '').trim();
+async function rememberLikes(text) {
+  const likes = [], dislikes = [];
+  for (const m of text.matchAll(TAG_RE)) (m[1] ? dislikes : likes).push(m[2].trim());
+  if (!likes.length && !dislikes.length) return text;
+  const p = state.profile;
+  const add = (cur, arr) => { const have = (cur || '').toLowerCase(); const fresh = arr.filter((x) => !have.includes(x.toLowerCase())); return fresh.length ? [cur, ...fresh].filter(Boolean).join('; ') : cur; };
+  p.firmLikes = add(p.firmLikes, likes);
+  if (dislikes.length) p.swipeDislikes = [...(p.swipeDislikes || []), ...dislikes].slice(-40);
+  await saveProfile();
+  toast(`Макс запам'ятав: ${[...likes, ...dislikes.map((d) => 'не ' + d)].join(', ')}`);
+  return stripTags(text);
+}
+
 async function sendChat(text, imgs) {
   if (chatBusy) return toast('Макс ще відповідає…');
   chatBusy = true;
@@ -1829,12 +1845,13 @@ async function sendChat(text, imgs) {
         out += t;
         if (!live.isConnected) return;
         if (!follow.on && !follow.touching && atBottom()) follow.on = true; // повернувся в самий низ
-        live.innerHTML = md(out);
+        live.innerHTML = md(stripTags(out));
         if (follow.on) window.scrollTo(0, document.documentElement.scrollHeight);
       },
     });
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
     out = final.content.filter((b) => b.type === 'text').map((b) => b.text).join('') || out;
+    out = await rememberLikes(out);
     msgs.push({ role: 'assistant', text: out });
     await kv.set('chat', msgs);
     if (live.isConnected) { live.innerHTML = md(out); live.removeAttribute('id'); }
@@ -1842,6 +1859,7 @@ async function sendChat(text, imgs) {
   } catch (e) {
     if (e.message === 'Зупинено' && out.trim()) {
       // Зупинив посеред відповіді — лишаємо те, що Макс уже написав
+      out = stripTags(out);
       msgs.push({ role: 'assistant', text: out + '\n\n(зупинено)' });
       await kv.set('chat', msgs);
       if (live.isConnected) { live.innerHTML = md(out) + '<div class="sub" style="margin-top:6px">⏹ зупинено</div>'; live.removeAttribute('id'); }
