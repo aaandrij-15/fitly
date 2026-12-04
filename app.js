@@ -695,7 +695,7 @@ const PERF_TIME = ['Будь-коли', 'День', 'Вечір'];
 // Стилі речі (можна кілька) — якщо Макс не вгадав, обираєш сам
 // Вимоги до покупок — швидкі кнопки в «Шукати онлайн» (зберігаються в профілі, Макс враховує в усіх пошуках)
 const SHOP_REQS = ['Штани лягають на взуття (stacking)', 'Довжина L34 і більше / Tall', 'Висока посадка', 'Широкі / baggy', 'Щільний денім', 'Без рваних колін',
-  'Натуральні тканини', 'Обтягує по фігурі (футболки, светри)', 'Устілка підходить під мою стопу', 'Без великих логотипів', 'Не дорожче 2000 грн', 'Можна вживане (OLX, Vinted)'];
+  'Натуральні тканини', 'Обтягує по фігурі (футболки, светри)', 'Устілка підходить під мою стопу', 'Без великих логотипів', 'Можна вживане (OLX, Vinted)'];
 const STYLES = ['Old money', 'Casual', 'Streetwear', 'Спорт / athleisure', 'Класика', 'Smart casual', 'Мінімалізм', 'Quiet luxury', 'Преппі',
   'Скейт', 'Workwear', 'Techwear', 'Gorpcore / outdoor', 'Мілітарі', 'Вінтаж / ретро', 'Y2K', 'Гранж', 'Рок', 'Скандинавський', 'Бізнес / офіс', 'Вечірній', 'Пляжний / курортний'];
 // Помітки: коли річ МОЖНА / НЕ МОЖНА пропонувати
@@ -1278,11 +1278,13 @@ async function viewShop() {
       ${tile('wishTile', I.heart, 'Бажане', 'стежу за цінами')}
     </div>
     <div class="card" id="searchCard" style="display:${state.searchOpen ? 'block' : 'none'}"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «сірі джинси baggy, щоб лягали на кросівки»</div>
+      <label class="f">Що шукаємо</label><input id="q" placeholder="Сірі джинси baggy, щоб лягали на кросівки">
+      <div class="row" style="margin-top:8px;align-items:flex-end"><div style="flex:1"><label class="f">Максимальний бюджет, грн</label><input id="qBudget" type="number" inputmode="numeric" min="0" step="100" placeholder="напр. 2000"></div>
+        <button class="btn pri" id="find" style="flex:none">Знайти</button></div>
       <div id="findStores"></div>
       <label class="f">Мої вимоги до речей (Макс враховує в кожному пошуку)</label>
       <div class="chips" id="reqChips" style="flex-wrap:wrap;margin:0">${SHOP_REQS.map((x) => `<button type="button" class="chip ${(state.profile.shopReqs || []).includes(x) ? 'on' : ''}" data-req="${esc(x)}">${esc(x)}</button>`).join('')}</div>
-      <textarea id="reqNote" placeholder="Свої вимоги: напр. джинси мають повністю лягати на кросівки, щільний денім, без рваних колін" style="margin-top:8px;min-height:60px">${esc(state.profile.shopNote || '')}</textarea>
-      <div class="row" style="margin-top:8px"><input id="q" placeholder="Що шукаємо?"><button class="btn pri sm" id="find">Знайти</button></div></div>
+      <textarea id="reqNote" placeholder="Свої вимоги: напр. джинси мають повністю лягати на кросівки, щільний денім, без рваних колін" style="margin-top:8px;min-height:60px">${esc(state.profile.shopNote || '')}</textarea></div>
     <div id="budget"></div>
     ${hist.length ? `<div class="h2">Нещодавно оцінював</div><div class="hscroll">${hist.slice(0, 12).map((h, k) => `<button class="hcard" data-h="${k}">
       <img src="${h.thumb}" alt=""><b>${esc(h.r.score)}/10</b><span>${esc(h.r.verdict)}</span></button>`).join('')}</div>` : ''}`;
@@ -1317,7 +1319,8 @@ async function viewShop() {
     const q = $('#q').value.trim();
     if (!q) return;
     const st = (await kv.get('favStores')) || [];
-    openChatWith(`Знайди мені в інтернеті: ${q}.${st.length ? ` Шукай ТІЛЬКИ в магазинах: ${st.join(', ')}.` : ''} ${state.profile.shopNotes ? ` МОЇ ВИМОГИ (обов'язково): ${state.profile.shopNotes}.` : ''} Дай 3-5 варіантів із цінами й посиланнями на конкретні товари, де є мій розмір і довжина, який розмір брати і як вписати в мій гардероб.`);
+    const budget = +($('#qBudget')?.value || 0);
+    openChatWith(`Знайди мені в інтернеті: ${q}.${budget ? ` БЮДЖЕТ: не дорожче ${budget} грн за річ (з урахуванням знижок; дорожчі не пропонуй, хіба один варіант, якщо він справді вартий доплати, — і познач це).` : ''}${st.length ? ` Шукай ТІЛЬКИ в магазинах: ${st.join(', ')}.` : ''} ${state.profile.shopNotes ? ` МОЇ ВИМОГИ (обов'язково): ${state.profile.shopNotes}.` : ''} Дай 3-5 варіантів із цінами й посиланнями на конкретні товари, де є мій розмір і довжина, який розмір брати і як вписати в мій гардероб.`);
   };
   storeChips($('#findStores'));
   m.querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => { const h = hist[+b.dataset.h]; showShopResult(h.r, h.photo || h.thumb, h.price); $('#res').scrollIntoView({ behavior: 'smooth' }); }));
