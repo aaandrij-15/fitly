@@ -1123,10 +1123,32 @@ function cameraMenu() {
 
 // ---------- ШОПІНГ ----------
 let shopPhotos = [];
+const shopSeg = () => `<div class="seg" id="shopSeg" style="margin:4px 0 10px"><button data-st="shop" class="${state.shopTab !== 'wish' ? 'on' : ''}">Шопінг</button><button data-st="wish" class="${state.shopTab === 'wish' ? 'on' : ''}">♡ Бажане</button></div>`;
+function bindShopSeg() {
+  $('#shopSeg').onclick = (e) => { const b = e.target.closest('[data-st]'); if (!b || b.dataset.st === (state.shopTab || 'shop')) return; state.shopTab = b.dataset.st; window.scrollTo(0, 0); viewShop(); };
+}
+
+// Вкладка «Бажане»: бажані outfits + речі, за ціною й наявністю яких стежить Макс
+function viewWishTab() {
+  const m = main();
+  m.innerHTML = `${header('', '')}
+    ${shopSeg()}
+    <div class="h" style="margin-top:4px">Бажане</div>
+    <div class="sub">Outfits, які хочеш зібрати, і речі, за якими Макс стежить: ціна, знижки, наявність твого розміру.</div>
+    <div id="wishOutfits"></div>
+    <div id="wish"></div>
+    <div class="sub" style="font-size:12px;margin:6px 2px 0">Макс перевіряє ціни раз на день, коли відкриваєш FITLY (і після ранкового сповіщення). Коли річ подешевшає або з'явиться в наявності — прийде сповіщення.</div>`;
+  bindShopSeg();
+  renderWishOutfits();
+  renderWish();
+}
+
 async function viewShop() {
+  if (state.shopTab === 'wish') return viewWishTab();
   const m = main();
   const hist = (await kv.get('shop_history')) || [];
-  m.innerHTML = `${header('Шопінг', 'Сфотографуй річ або встав посилання — Макс оцінить якість, розмір і знайде дешевше')}
+  m.innerHTML = `${header('', '')}
+    ${shopSeg()}
     <div class="card"><b>Що купити зараз</b>
       <div class="sub" style="margin-top:4px">Макс знайде річ, яка найбільше потрібна твоєму гардеробу, з посиланнями там, де є твій розмір</div>
       <button class="btn pri full" style="margin-top:10px" id="nextBuy">Знайти найпотрібнішу річ</button></div>
@@ -1147,8 +1169,6 @@ async function viewShop() {
     <div class="card"><b>Підібрати</b><div class="sub" style="margin-top:4px">Макс підбере під твій стиль і гардероб, з цінами й посиланнями</div>
       <div class="btns"><button class="btn sm" data-pick-kind="perfume">Парфуми</button><button class="btn sm" data-pick-kind="watch">Годинник</button><button class="btn sm" data-pick-kind="belt">Ремінь</button></div>
       <button class="btn full" style="margin-top:8px" data-pick-kind="outfit">Новий outfit для покупки</button></div>
-    <div id="wishOutfits"></div>
-    <div id="wish"></div>
     <div class="card"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «чорна куртка до 3000 грн мого розміру»</div>
       <div id="findStores"></div>
       <div class="row" style="margin-top:8px"><input id="q" placeholder="Що шукаємо?"><button class="btn pri sm" id="find">Знайти</button></div></div>
@@ -1165,8 +1185,7 @@ async function viewShop() {
     shopEvaluate($('#price').value, $('#note').value, url);
   };
   renderBudget();
-  renderWishOutfits();
-  renderWish();
+  bindShopSeg();
   m.querySelectorAll('[data-pick-kind]').forEach((b) => (b.onclick = () => pickerSheet(b.dataset.pickKind)));
   $('#find').onclick = async () => {
     const q = $('#q').value.trim();
@@ -1587,7 +1606,7 @@ async function renderWish(autoCheck = true) {
   const box = $('#wish');
   if (!box) return;
   const list = (await kv.get('wishlist')) || [];
-  box.innerHTML = `<div class="card"><div class="between"><b>Бажане</b><button class="btn sm" id="wAdd">+ Додати</button></div>
+  box.innerHTML = `<div class="card"><div class="between"><b>Речі, за якими стежить Макс</b><button class="btn sm" id="wAdd">+ Додати</button></div>
     ${!list.length ? '<div class="sub" style="margin-top:4px">Додай посилання на річ, яку хочеш, — Макс стежитиме за ціною й наявністю і скаже, коли подешевшає.</div>'
       : `${list.map((w, i) => {
         const last = w.history?.[w.history.length - 1]?.price;
@@ -1616,24 +1635,47 @@ async function renderWish(autoCheck = true) {
     } catch (e) { toast(e.message); }
   };
   box.querySelectorAll('[data-wdel]').forEach((b) => (b.onclick = async () => { list.splice(+b.dataset.wdel, 1); await kv.set('wishlist', list); renderWish(false); }));
-  const check = async (onlyStale) => {
-    let drops = 0;
+  $('#wCheck') && ($('#wCheck').onclick = () => { toast('Перевіряю ціни…'); checkWishlist(false); });
+  if (autoCheck) checkWishlist(true);
+}
+
+// Перевірка бажаного: ціна й наявність. Раз на день — сама (при відкритті програми); подешевшало / з'явилось — сповіщення
+let wishChecking = false;
+async function checkWishlist(onlyStale) {
+  if (wishChecking || !ai.getKey()) return;
+  const list = (await kv.get('wishlist')) || [];
+  if (!list.length || (onlyStale && !list.some((w) => w.lastCheck !== today()))) return;
+  wishChecking = true;
+  const news = [];
+  try {
     for (const w of list) {
       if (onlyStale && w.lastCheck === today()) continue;
       try {
         const r = await ai.wishInfo(w.url, state.profile);
         const prev = w.history?.[w.history.length - 1]?.price;
-        if (r.price) { w.history = [...(w.history || []), { date: today(), price: r.price }].slice(-30); if (prev && r.price < prev) drops++; }
+        const name = w.name || 'річ';
+        if (r.price) {
+          w.history = [...(w.history || []), { date: today(), price: r.price }].slice(-30);
+          if (prev && r.price < prev) news.push(`${name}: ${prev} → ${r.price} ${w.currency || ''} (−${Math.round((1 - r.price / prev) * 100)}%)`);
+        }
+        if (w.inStock === false && r.in_stock) news.push(`${name}: знову в наявності`);
         Object.assign(w, { inStock: r.in_stock, sizes: r.sizes || w.sizes, fitNote: r.fit_note || w.fitNote, lastCheck: today() });
+        await kv.set('wishlist', list);
       } catch (e) { console.warn(e); }
     }
-    await kv.set('wishlist', list);
-    if (drops) toast(`Подешевшало: ${drops} ${drops === 1 ? 'річ' : 'речі'} з бажаного!`);
-    if ($('#wish')) renderWish(false);
-  };
-  $('#wCheck') && ($('#wCheck').onclick = () => { toast('Перевіряю ціни…'); check(false); });
-  // Раз на день — автоматично, коли відкриваєш «Шопінг»
-  if (autoCheck && list.some((w) => w.lastCheck !== today())) check(true);
+  } finally { wishChecking = false; }
+  if ($('#wish')) renderWish(false);
+  if (news.length) notifyUser(news.length === 1 ? 'Бажане подешевшало 🔥' : `Бажане: ${news.length} новини`, news.join('\n'), './?tab=wish');
+}
+
+async function notifyUser(title, body, url = './') {
+  toast(`${title}: ${body.split('\n')[0]}`);
+  try {
+    if ('Notification' in window && Notification.permission === 'granted' && 'serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.ready;
+      await reg.showNotification(title, { body, icon: 'icon3-180.png', badge: 'icon3-180.png', data: { url } });
+    }
+  } catch (e) { console.warn(e); }
 }
 
 // ---------- Підбір парфумів, годинника, ременя ----------
@@ -2340,10 +2382,12 @@ async function saveShopPhotos() {
 (async () => {
   await loadAll();
   customMax = (await kv.get('maxAvatar')) || null;
+  if (new URLSearchParams(location.search).get('tab') === 'wish') { state.tab = 'shop'; state.shopTab = 'wish'; }
   render();
   saveShopPhotos();
   cloud.startAutoSync();
   if (new URLSearchParams(location.search).get('morning') === '1' && ai.getKey()) setTimeout(() => $('#gen')?.click(), 1500);
+  setTimeout(() => checkWishlist(true), 4000); // бажане: раз на день, у фоні
   if (!state.profile.name) openProfile();
   else if (!ai.getKey()) setTimeout(() => toast('Додай ключ Claude API у профілі — кружечок угорі'), 800);
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
