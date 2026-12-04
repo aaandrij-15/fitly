@@ -55,17 +55,12 @@ def to_num(v):
         return None
 
 
-def check(url):
-    """Макс відкриває сторінку товару й повертає ціну, наявність і розміри."""
-    messages = [{"role": "user", "content": f"""Сторінка товару: {url}
-Відкрий її (web_fetch) і визнач поточну ціну (зі знижкою, якщо є) і наявність. Якщо можна — які розміри є в наявності.
-Поверни ТІЛЬКИ JSON: {{"name": "...", "price": число або null, "old_price": число або null, "currency": "грн/€/$…",
- "in_stock": true|false|null, "sizes": "які розміри є, коротко"}}"""}]
+def ask_json(prompt, tools):
+    messages = [{"role": "user", "content": prompt}]
     for _ in range(4):
         msg = client.beta.messages.create(
             model=MODEL, max_tokens=16000, messages=messages,
-            output_config={"effort": "low"},
-            tools=[{"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 3}],
+            output_config={"effort": "low"}, tools=tools,
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
         )
         if msg.stop_reason != "pause_turn":
@@ -77,9 +72,42 @@ def check(url):
     a, b = text.find("{"), text.rfind("}")
     if a < 0 or b < a:
         raise RuntimeError("незрозуміла відповідь")
-    r = json.loads(text[a:b + 1])
+    return json.loads(text[a:b + 1])
+
+
+def check(url):
+    """Макс відкриває сторінку товару й повертає ціну, наявність і розміри."""
+    r = ask_json(f"""Сторінка товару: {url}
+Відкрий її (web_fetch) і визнач поточну ціну (зі знижкою, якщо є) і наявність. Якщо можна — які розміри є в наявності.
+Поверни ТІЛЬКИ JSON: {{"name": "...", "price": число або null, "old_price": число або null, "currency": "грн/€/$…",
+ "in_stock": true|false|null, "sizes": "які розміри є, коротко"}}""",
+                 [{"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 3}])
     r["price"] = to_num(r.get("price"))
     return r
+
+
+def alternatives(w, price):
+    """Раз на тиждень: та сама річ в інших магазинах і схожі альтернативи — дешевше."""
+    r = ask_json(f"""Річ, яку я хочу: «{w.get('name') or ''}»{', бренд ' + w['brand'] if w.get('brand') else ''}. Сторінка: {w['url']}. Поточна ціна там: {price or '?'} {w.get('currency') or ''}.
+Мої розміри/примітки: {w.get('sizes') or ''} {w.get('fitNote') or ''}
+Знайди в інтернеті (магазини, що доставляють в Україну; ціни в гривнях):
+1) ТУ САМУ модель (той самий бренд, модель, колір) в ІНШИХ магазинах — особливо дешевше. Можна й вживану/нову на OLX чи Vinted, але познач це.
+2) 3-5 СХОЖИХ альтернатив (схожий вигляд, крій, матеріал і стиль), бажано дешевших, від інших брендів.
+Для кожного варіанта відкрий сторінку товару (web_fetch) і перевір ціну та наявність розміру. Лише справжні посилання на сторінки товарів.
+Поверни ТІЛЬКИ JSON: {{"same": [{{"store": "...", "price": число, "currency": "грн", "url": "https://...", "in_stock": true|false|null, "my_size": true|false|null, "used": true|false, "note": "коротко"}}],
+ "similar": [{{"name": "...", "store": "...", "price": число, "currency": "грн", "url": "https://...", "my_size": true|false|null, "why": "1 речення"}}],
+ "advice": "1-2 речення: що вигідніше брати"}}""",
+                 [{"type": "web_search_20260209", "name": "web_search", "max_uses": 6},
+                  {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 6}])
+    for x in (r.get("same") or []) + (r.get("similar") or []):
+        x["price"] = to_num(x.get("price"))
+    return {"date": TODAY, "same": r.get("same") or [], "similar": r.get("similar") or [], "advice": r.get("advice") or ""}
+
+
+def best(alts):
+    c = [dict(x, kind="та сама") for x in alts.get("same") or []] + [dict(x, kind="схожа") for x in alts.get("similar") or []]
+    c = [x for x in c if x.get("price") and x.get("my_size") is not False and x.get("in_stock") is not False]
+    return min(c, key=lambda x: x["price"]) if c else None
 
 
 def push(title, body):
@@ -99,26 +127,40 @@ def push(title, body):
 
 all_rows = rows() or []
 print(f"Списків «Бажане» в хмарі: {len(all_rows)}; речей: {sum(len(r['data'] or []) for r in all_rows)}")
+WEEK_AGO = (datetime.now(ZoneInfo("Europe/Kyiv")) - timedelta(days=7, hours=4)).strftime("%Y-%m-%d")
 for row in all_rows:
     items = row["data"] or []
-    results, news = {}, []
+    results, altres, news = {}, {}, []
     for w in items:
-        if w.get("lastCheck") == TODAY or not w.get("url"):
+        if not w.get("url"):
             continue
-        try:
-            r = check(w["url"])
-        except Exception as e:  # одна річ не відкрилась — інші перевіряємо далі
-            print("Не вдалось:", w.get("name") or w["url"], "-", e)
-            continue
-        results[w.get("id") or w["url"]] = r
-        name = w.get("name") or r.get("name") or "річ"
-        prev = (w.get("history") or [{}])[-1].get("price")
-        if r["price"] and prev and r["price"] < prev:
-            news.append(f"{name}: {prev:g} → {r['price']:g} {w.get('currency') or r.get('currency') or ''} (−{round((1 - r['price'] / prev) * 100)}%)")
-        if w.get("inStock") is False and r.get("in_stock"):
-            news.append(f"{name}: знову в наявності")
-        time.sleep(2)
-    if not results:
+        key = w.get("id") or w["url"]
+        name = w.get("name") or "річ"
+        price = (w.get("history") or [{}])[-1].get("price")
+        if w.get("lastCheck") != TODAY:
+            try:
+                r = check(w["url"])
+                results[key] = r
+                name = w.get("name") or r.get("name") or name
+                if r["price"] and price and r["price"] < price:
+                    news.append(f"{name}: {price:g} → {r['price']:g} {w.get('currency') or r.get('currency') or ''} (−{round((1 - r['price'] / price) * 100)}%)")
+                if w.get("inStock") is False and r.get("in_stock"):
+                    news.append(f"{name}: знову в наявності")
+                price = r["price"] or price
+            except Exception as e:  # одна річ не відкрилась — інші перевіряємо далі
+                print("Не вдалось:", name, "-", e)
+            time.sleep(2)
+        if (w.get("altCheck") or "") <= WEEK_AGO:
+            try:
+                alts = alternatives(w, price)
+                altres[key] = alts
+                b, old = best(alts), best(w.get("alts") or {})
+                if b and price and b["price"] < price and (not old or b["price"] < old["price"]):
+                    news.append(f"{name}: {'та сама' if b['kind'] == 'та сама' else 'схожа'} за {b['price']:g} грн у {b.get('store') or 'іншому магазині'} (−{round((1 - b['price'] / price) * 100)}%)")
+            except Exception as e:
+                print("Пошук дешевшого не вдався:", name, "-", e)
+            time.sleep(2)
+    if not results and not altres:
         print("Нема що перевіряти сьогодні")
         continue
 
@@ -126,16 +168,20 @@ for row in all_rows:
     fresh = next((x for x in rows() if x["user_id"] == row["user_id"]), row)
     data = fresh["data"] or []
     for w in data:
-        r = results.get(w.get("id") or w.get("url"))
-        if not r:
-            continue
-        if r["price"]:
-            w["history"] = ((w.get("history") or []) + [{"date": TODAY, "price": r["price"]}])[-30:]
-        w["inStock"] = r.get("in_stock")
-        w["sizes"] = r.get("sizes") or w.get("sizes")
-        w["lastCheck"] = TODAY
+        key = w.get("id") or w.get("url")
+        r = results.get(key)
+        if r:
+            if r["price"]:
+                w["history"] = ((w.get("history") or []) + [{"date": TODAY, "price": r["price"]}])[-30:]
+            w["inStock"] = r.get("in_stock")
+            w["sizes"] = r.get("sizes") or w.get("sizes")
+            w["lastCheck"] = TODAY
+        if key in altres:
+            w["alts"] = altres[key]
+            w["altCheck"] = TODAY
+            w.pop("altBusy", None)
     sb("PATCH", "records?user_id=eq." + urllib.parse.quote(row["user_id"]) + "&store=eq.kv&key=eq.wishlist",
        {"data": data, "updated_at": int(time.time() * 1000)}, {"Prefer": "return=minimal"})
-    print(f"Перевірено {len(results)} з {len(items)}; новин: {len(news)}")
+    print(f"Ціни: {len(results)}, пошук дешевшого: {len(altres)} з {len(items)}; новин: {len(news)}")
     if news:
         push("Бажане подешевшало 🔥" if len(news) == 1 else f"Бажане: {len(news)} новини", "\n".join(news))

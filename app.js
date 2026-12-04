@@ -869,6 +869,8 @@ function itemSheet(it) {
     <div class="h" style="font-size:19px">${esc(it.name)}</div>
     ${it.url ? `<a class="sub" href="${esc(it.url)}" target="_blank" rel="noopener" style="display:block;margin-top:4px">Відкрити на сайті →</a>` : ''}
     <div class="sub">${esc(it.category)}${it.accType ? ' · ' + esc(it.accType) : ''} · ${kindOf(it.category) === 'perf' ? 'використовував' : 'вдягав'} ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
+    ${kindOf(it.category) !== 'care' ? `<div class="tagrow">${[...(it.useTags || []), it.useNote].filter(Boolean).map((t) => `<span class="tagpill">${esc(t)}</span>`).join('')}
+      <button class="btn sm" id="tagsBtn">🏷 ${(it.useTags || []).length || it.useNote ? 'Змінити помітки' : 'Помітки: коли носити / не носити'}</button></div>` : ''}
     <div class="card">
       <div class="line"><span>Зберігати</span><b>${esc(it.storage || '—')}</b></div>
       <div class="line"><span>Догляд</span><b>${esc(it.care || '—')}</b></div>
@@ -881,7 +883,7 @@ function itemSheet(it) {
     ${kindOf(it.category) === 'clothes' ? `<button class="btn pri full" style="margin-top:8px" id="tryMe">Приміряти на мені</button>` : ''}
     ${(it.tryons || []).length ? `<div class="sub" style="margin-top:8px">Примірки:</div><div class="thumbs">${it.tryons.map((p) => `<img src="${p}" alt="" data-big="1">`).join('')}</div>` : ''}
     ${setBlock(it)}
-    <details style="margin-top:14px"><summary class="sub">Редагувати</summary>${itemForm(it)}
+    <details style="margin-top:14px" id="editDet"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
   s.el.querySelectorAll('[data-big]').forEach((im) => (im.onclick = () => sheet(`<img class="preview" src="${im.src}" alt="" style="aspect-ratio:auto">`)));
   s.el.querySelectorAll('[data-ph]').forEach((im) => (im.onclick = () => photoSheet(it, gallery(it)[+im.dataset.ph], s)));
@@ -936,6 +938,7 @@ function itemSheet(it) {
     toast('Фото оновлено');
     if (state.tab === 'wardrobe') viewWardrobe();
   };
+  $('#tagsBtn', s.el) && ($('#tagsBtn', s.el).onclick = () => { const d = $('#editDet', s.el); d.open = true; setTimeout(() => d.querySelector('[data-ustag]')?.closest('.chips')?.previousElementSibling?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); });
   $('#careOne', s.el) && ($('#careOne', s.el).onclick = () => { s.close(); careSheet(); });
   $('#wash', s.el) && ($('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); });
   $('#howStore', s.el).onclick = () => storageSheet(itemById(it.id));
@@ -1708,7 +1711,9 @@ async function renderWish(autoCheck = true) {
           <img src="${w.img || NOPHOTO}" alt="" style="width:56px;height:56px;object-fit:contain;background:#fff;border-radius:10px;flex:none">
           <div style="flex:1;min-width:0"><a href="${esc(w.url)}" target="_blank" rel="noopener" style="font-size:14px;text-decoration:none">${esc(w.name || w.url)}</a>
             <div class="sub" style="font-size:12.5px">${last ? `<b style="color:var(--ink)">${esc(last)} ${esc(w.currency || '')}</b>` : 'ціна невідома'}${drop ? ` <span class="ok">−${drop}%</span>` : ''}${w.inStock === false ? ' · <span class="bd">немає в наявності</span>' : ''}${w.sizes ? ' · ' + esc(w.sizes) : ''}</div>
-            ${w.fitNote ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(w.fitNote)}</div>` : ''}</div>
+            ${w.fitNote ? `<div class="sub" style="font-size:12px;margin-top:2px">${esc(w.fitNote)}</div>` : ''}
+            ${altLine(w, last)}
+            <button class="btn sm" style="margin-top:6px" data-walt="${i}">${w.alts ? `Схожі й дешевше (${(w.alts.same || []).length + (w.alts.similar || []).length})` : (w.altBusy ? 'Макс шукає…' : 'Знайти дешевше й схожі')}</button></div>
           <button class="btn sm" data-wdel="${i}" aria-label="Видалити">✕</button></div>`;
       }).join('')}
       <button class="btn sm full" style="margin-top:10px" id="wCheck">Перевірити ціни зараз</button>`}</div>`;
@@ -1720,15 +1725,68 @@ async function renderWish(autoCheck = true) {
       const r = await ai.wishInfo(url.trim(), state.profile);
       let img = r.image_url || '';
       if (img) img = await downloadImage(img).catch(() => img);
-      list.unshift({ id: uid(), url: url.trim(), name: r.name, img, currency: r.currency, inStock: r.in_stock, sizes: r.sizes, fitNote: r.fit_note,
-        history: r.price ? [{ date: today(), price: r.price }] : [], lastCheck: today() });
+      const w = { id: uid(), url: url.trim(), name: r.name, brand: r.brand, img, currency: r.currency, inStock: r.in_stock, sizes: r.sizes, fitNote: r.fit_note,
+        history: r.price ? [{ date: today(), price: r.price }] : [], lastCheck: today() };
+      list.unshift(w);
       await kv.set('wishlist', list);
       renderWish(false);
+      findAlts(w.id); // одразу шукаємо дешевше й схожі (у фоні)
     } catch (e) { toast(e.message); }
   };
   box.querySelectorAll('[data-wdel]').forEach((b) => (b.onclick = async () => { list.splice(+b.dataset.wdel, 1); await kv.set('wishlist', list); renderWish(false); }));
+  box.querySelectorAll('[data-walt]').forEach((b) => (b.onclick = () => { const w = list[+b.dataset.walt]; if (w.alts) altSheet(w.id); else findAlts(w.id); }));
   $('#wCheck') && ($('#wCheck').onclick = () => { toast('Перевіряю ціни…'); checkWishlist(false); });
   if (autoCheck) checkWishlist(true);
+}
+
+// Найдешевший знайдений варіант (та сама річ деінде або схожа) — рядок під річчю в «Бажаному»
+const bestAlt = (w) => [...(w.alts?.same || []).map((x) => ({ ...x, kind: 'та сама' })), ...(w.alts?.similar || []).map((x) => ({ ...x, kind: 'схожа' }))]
+  .filter((x) => x.price && x.my_size !== false && x.in_stock !== false).sort((a, b) => a.price - b.price)[0];
+function altLine(w, last) {
+  const b = bestAlt(w);
+  if (!b || (last && b.price >= last)) return w.alts ? '<div class="sub" style="font-size:12px;margin-top:2px">Дешевшого поки не знайшов</div>' : '';
+  return `<div class="ok" style="font-size:12.5px;margin-top:3px">↓ ${b.kind === 'та сама' ? 'Та сама' : 'Схожа'} дешевше: <b>${esc(b.price)} ${esc(b.currency || 'грн')}</b> · ${esc(b.store || '')}${last ? ` (−${Math.round((1 - b.price / last) * 100)}%)` : ''}</div>`;
+}
+
+async function findAlts(id, quiet = false) {
+  let list = (await kv.get('wishlist')) || [];
+  let w = list.find((x) => x.id === id);
+  if (!w || w.altBusy) return;
+  w.altBusy = true; await kv.set('wishlist', list); if ($('#wish')) renderWish(false);
+  if (!quiet) toast('Макс шукає дешевше й схожі — це хвилину-дві');
+  let alts = null;
+  try { alts = await ai.wishAlternatives({ ...w, price: w.history?.[w.history.length - 1]?.price }, state.profile); } catch (e) { if (!quiet) toast(e.message); }
+  list = (await kv.get('wishlist')) || [];
+  w = list.find((x) => x.id === id);
+  if (!w) return;
+  delete w.altBusy;
+  if (alts) { w.alts = alts; w.altCheck = today(); }
+  await kv.set('wishlist', list);
+  if ($('#wish')) renderWish(false);
+  if (alts && !quiet) { const b = bestAlt(w); const last = w.history?.[w.history.length - 1]?.price; toast(b && last && b.price < last ? `Знайшов дешевше: ${b.price} ${b.currency || 'грн'} · ${b.store}` : 'Готово — дивись «Схожі й дешевше»'); }
+}
+
+async function altSheet(id) {
+  const w = ((await kv.get('wishlist')) || []).find((x) => x.id === id);
+  if (!w) return;
+  const last = w.history?.[w.history.length - 1]?.price;
+  const cheaper = (p) => (p && last && p < last ? ` <span class="ok">−${Math.round((1 - p / last) * 100)}%</span>` : '');
+  const size = (x) => (x.my_size === true ? ' · твій розмір є' : x.my_size === false ? ' · <span class="bad">твого розміру нема</span>' : '');
+  const row = (x, title) => `<a class="card" href="${esc(x.url)}" target="_blank" rel="noopener" style="display:block;text-decoration:none;color:var(--ink);margin-top:8px">
+      <div class="between"><b>${esc(title)}</b><b>${x.price ? `${esc(x.price)} ${esc(x.currency || 'грн')}` : '—'}${cheaper(x.price)}</b></div>
+      <div class="sub" style="font-size:12.5px">${esc(x.store || '')}${x.used ? ' · вживана' : ''}${x.in_stock === false ? ' · <span class="bad">немає</span>' : ''}${size(x)}</div>
+      ${x.why || x.note ? `<div class="sub" style="font-size:12.5px;margin-top:3px">${esc(x.why || x.note)}</div>` : ''}</a>`;
+  const a = w.alts || {};
+  const s = sheet(`<div class="h" style="margin-top:0">Дешевше й схожі</div>
+    <div class="sub">${esc(w.name || '')}${last ? ` · зараз ${esc(last)} ${esc(w.currency || '')}` : ''}</div>
+    ${a.advice ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(a.advice)}</div></div>` : ''}
+    <div class="h2">Та сама річ в інших магазинах</div>
+    ${(a.same || []).length ? a.same.map((x) => row(x, x.store || 'Магазин')).join('') : '<div class="sub">Не знайшов в інших магазинах.</div>'}
+    <div class="h2">Схожі альтернативи</div>
+    ${(a.similar || []).length ? a.similar.map((x) => row(x, x.name || 'Схожа річ')).join('') : '<div class="sub">Поки нічого схожого.</div>'}
+    <div class="sub" style="text-align:center;margin-top:10px">Пошук від ${esc(a.date || '')}. Макс повторює його щотижня сам.</div>
+    <button class="btn full" style="margin-top:8px" id="altRe">Шукати знову зараз</button>`);
+  $('#altRe', s.el).onclick = () => { s.close(); findAlts(id); };
 }
 
 // Перевірка бажаного: ціна й наявність. Раз на день — сама (при відкритті програми); подешевшало / з'явилось — сповіщення

@@ -320,6 +320,24 @@ export async function wishInfo(url, profile) {
   return r;
 }
 
+// ---------- Бажане: та сама річ дешевше деінде + схожі альтернативи ----------
+export const ALT_PROMPT = (w) => `Річ, яку я хочу: «${w.name || ''}»${w.brand ? `, бренд ${w.brand}` : ''}. Сторінка: ${w.url}. Поточна ціна там: ${w.price || '?'} ${w.currency || ''}.
+Знайди в інтернеті (магазини, що доставляють в Україну; ціни в гривнях):
+1) ТУ САМУ модель (той самий бренд, модель, колір) в ІНШИХ магазинах — особливо дешевше. Можна й вживану/нову на OLX чи Vinted, але познач це.
+2) 3-5 СХОЖИХ альтернатив (схожий вигляд, крій, матеріал і стиль, під мій гардероб), бажано дешевших, від інших брендів.
+Для кожного варіанта ОБОВ'ЯЗКОВО відкрий сторінку товару (web_fetch) і перевір ціну та чи є МІЙ розмір (для штанів — довжина L34/L36/Tall, для взуття — устілка в см). Давай лише справжні посилання на сторінки товарів, а не на пошук чи категорію.
+Поверни ТІЛЬКИ JSON: {"same": [{"store": "...", "price": число, "currency": "грн", "url": "https://...", "in_stock": true|false|null, "my_size": true|false|null, "used": true|false, "note": "коротко"}],
+ "similar": [{"name": "...", "store": "...", "price": число, "currency": "грн", "url": "https://...", "my_size": true|false|null, "why": "чим схожа і чим краща/гірша, 1 речення"}],
+ "advice": "1-2 речення: що вигідніше брати"}`;
+
+export async function wishAlternatives(w, profile) {
+  const r = await ask({ system: stylistSystem(profile, ''), content: ALT_PROMPT(w), web: true, effort: 'low' });
+  const num = (v) => (typeof v === 'number' ? v : parseFloat(String(v || '').replace(/[^\d.,]/g, '').replace(',', '.')) || null);
+  (r.same || []).forEach((x) => (x.price = num(x.price)));
+  (r.similar || []).forEach((x) => (x.price = num(x.price)));
+  return { date: new Date().toLocaleDateString('sv-SE'), same: r.same || [], similar: r.similar || [], advice: r.advice || '' };
+}
+
 // ---------- Підбір парфумів / годинника / ременя ----------
 
 const PICK_TASK = {
