@@ -1079,9 +1079,10 @@ async function viewShop() {
       <div class="sub" style="margin-top:4px">Скрін з TikTok, Instagram, Pinterest — Макс визначить кожну річ і дасть посилання, де купити таку саму</div>
       <button class="btn pri full" style="margin-top:10px" id="findLook">${I.cam} Повторити outfit</button></div>
     <div class="card"><b>Оцінити річ</b>
-      <button class="btn full" style="margin-top:8px" id="pick">${I.cam} Фото речі та етикетки</button>
+      <div class="sub" style="margin-top:4px">Можна разом: фото речі, фото етикетки, фото тебе в цій речі з примірочної <b>і</b> посилання на неї в магазині</div>
+      <button class="btn full" style="margin-top:8px" id="pick">${I.cam} Фото: річ, етикетка, я в ній</button>
       <div class="thumbs" id="th">${shopPhotos.map((p) => `<img src="${p}" alt="">`).join('')}</div>
-      <label class="f">або посилання на річ (сайт магазину, Google)</label><input id="shopUrl" type="url" placeholder="https://…" value="${esc(state.shopUrl || '')}">
+      <label class="f">Посилання на цю річ (необов'язково — сайт магазину, Google)</label><input id="shopUrl" type="url" placeholder="https://…" value="${esc(state.shopUrl || '')}">
       <div class="row"><div style="flex:1"><label class="f">Ціна</label><input id="price" placeholder="1 799 грн"></div>
       <div style="flex:2"><label class="f">Нотатка (необов'язково)</label><input id="note" placeholder="ТЦ, приміряв L"></div></div>
       <div class="btns"><button class="btn" id="clr">Очистити</button><button class="btn pri" id="eval">Оцінити</button></div>
