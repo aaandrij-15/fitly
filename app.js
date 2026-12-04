@@ -17,7 +17,7 @@ const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 
 const main = () => $('main');
 // Обличчя Макса: стандартне або своє з профілю
 let customMax = null;
-const maxFace = () => customMax || 'max4.jpg';
+const maxFace = () => customMax || 'max5.jpg';
 const NOPHOTO = 'data:image/svg+xml,' + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><rect width="100" height="100" fill="#EFECE6"/><text x="50" y="54" font-size="10" font-family="sans-serif" text-anchor="middle" fill="#7A766F">немає фото</text></svg>');
 // Фото, яке зникло з сайту магазину, замінюємо заглушкою
 document.addEventListener('error', (e) => { const t = e.target; if (t.tagName === 'IMG' && t.src !== NOPHOTO) t.src = NOPHOTO; }, true);
@@ -239,15 +239,13 @@ async function renderHero() {
     if (me) { box.innerHTML = `<img class="hero-person" src="${me}" alt="Ти в outfit">`; box.parentElement.classList.add('with-person'); return; }
   }
   box.parentElement.classList.remove('with-person');
-  // 2) Інакше — щоденний кадр під інтерфейс (бібліотека по 10 кадрів на тему, щодня наступний)
-  const t = themeId();
+  // 2) Інакше — щоденне справжнє фото вулиць Львова (30 шт. з Wikimedia Commons, щодня наступне)
   const day = Math.floor((Date.now() - DAY_SHIFT) / 864e5);
-  // Список готових кадрів (поповнюється) — беремо щодня наступний з наявних
-  heroList ||= await fetch('hero/index.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => ({}));
-  const files = heroList[t] || [];
-  if (!files.length) return;
-  const img = `hero/${t}/${files[day % files.length]}`;
-  if ($('#heroMedia') === box) box.innerHTML = `<img class="hero-bg" src="${img}" alt="" onerror="this.remove()">`;
+  heroList ||= await fetch('hero/lviv/credits.json', { cache: 'no-cache' }).then((r) => r.json()).catch(() => []);
+  if (!heroList.length) return;
+  const ph = heroList[day % heroList.length];
+  const who = (ph.author || '').replace(/\s+/g, ' ').slice(0, 40);
+  if ($('#heroMedia') === box) box.innerHTML = `<img class="hero-bg" src="hero/lviv/${ph.file}" alt="${esc(ph.title)}" onerror="this.remove()"><a class="hero-credit" href="${esc(ph.source)}" target="_blank" rel="noopener">© ${esc(who)} · ${esc(ph.license)}</a>`;
 }
 
 

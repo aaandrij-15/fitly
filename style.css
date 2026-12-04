@@ -2,7 +2,7 @@
   --fh:Manrope,-apple-system,sans-serif; --fb:Inter,-apple-system,"Segoe UI",Roboto,sans-serif; --gold:#B8955A; --bar:var(--card); --bar-ink:var(--muted); --bar-act:var(--ink);
   --bg:#F6F4F0; --card:#FFFFFF; --ink:#141414; --muted:#7A766F; --line:#E7E3DC;
   --accent:#141414; --accent-ink:#FFFFFF; --chip:#EFECE6; --good:#2F7D4F; --warn:#B4641E; --bad:#B03A2E;
-  --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
+  --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px); --edge: 0px;
 }
 :root.dark{
   --bg:#0E0E0F; --card:#1A1A1C; --ink:#F3F1EC; --muted:#9A968E; --line:#2A2A2D;
@@ -12,7 +12,10 @@
 html,body{height:100%;background:var(--bg);color:var(--ink);font-family:var(--fb);font-size:15px}
 body{display:flex;justify-content:center}
 #app{width:100%;max-width:560px;min-height:100%;display:flex;flex-direction:column;position:relative}
-main{flex:1;padding:calc(14px + var(--safe-t)) 16px calc(96px + var(--safe-b))}
+main{flex:1;padding:calc(14px + var(--safe-t) + var(--edge)) 16px calc(96px + var(--safe-b))}
+/* iPhone (iOS 26) розмиває й «туманить» усе під годинником — там лише суцільний фон, а вміст починається нижче */
+@media (pointer:coarse){:root{--edge:48px}}
+.statusbar{position:fixed;left:0;right:0;top:0;height:var(--safe-t);background:var(--bg);z-index:50;pointer-events:none}
 button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
 input,textarea,select{font:inherit;color:var(--ink);background:var(--card);border:1px solid var(--line);border-radius:12px;padding:10px 12px;width:100%}
 textarea{min-height:70px;resize:vertical}
@@ -141,10 +144,11 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 .tabbar .act{color:var(--bar-act)}
 
 /* Головна: верхній блок з картинкою */
-.hero{position:relative;margin:calc(-14px - var(--safe-t)) -16px 0;padding:calc(14px + var(--safe-t)) 16px 18px;min-height:360px;overflow:hidden;isolation:isolate}
-.hero-media{position:absolute;inset:0;z-index:-1}
+.hero{position:relative;margin:calc(-14px - var(--safe-t) - var(--edge)) -16px 0;padding:calc(14px + var(--safe-t) + var(--edge)) 16px 18px;min-height:360px;overflow:hidden;isolation:isolate}
+.hero-media{position:absolute;inset:calc(var(--safe-t) + var(--edge)) 0 0 0;z-index:-1}
 .hero-media::after{content:"";position:absolute;left:0;right:0;bottom:0;height:22%;background:linear-gradient(180deg,transparent,var(--bg))}
 .hero-bg{position:absolute;right:0;top:0;width:72%;height:100%;object-fit:cover;object-position:center top;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 48%);mask-image:linear-gradient(90deg,transparent 0,#000 48%)}
+.hero-credit{position:absolute;right:6px;bottom:4px;font-size:9px;color:var(--muted);opacity:.75;text-decoration:none;max-width:60%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;z-index:1}
 .hero-person{position:absolute;right:-6%;bottom:0;height:100%;width:62%;object-fit:cover;object-position:center top;-webkit-mask-image:linear-gradient(90deg,transparent 0,#000 22%);mask-image:linear-gradient(90deg,transparent 0,#000 22%)}
 
 .hero-text{margin-top:26px;max-width:62%}
