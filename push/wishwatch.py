@@ -3,7 +3,7 @@
 Запускається GitHub Actions. Секрети: ANTHROPIC_API_KEY, SUPABASE_SERVICE_KEY, VAPID_PRIVATE, PUSH_SUBSCRIPTION.
 Список бажаного читає з хмари (Supabase, таблиця records, запис kv|wishlist) і записує туди оновлені ціни —
 програма підтягне їх сама й того дня вже не перевірятиме повторно."""
-import json, os, re, sys, time, urllib.parse, urllib.request
+import json, os, re, sys, time, urllib.error, urllib.parse, urllib.request
 from datetime import datetime, timedelta
 from zoneinfo import ZoneInfo
 
@@ -29,7 +29,12 @@ def sb(method, path, body=None, extra=None):
     headers.update(extra or {})
     req = urllib.request.Request(SUPABASE_URL + "/rest/v1/" + path, method=method, headers=headers,
                                  data=json.dumps(body).encode() if body is not None else None)
-    raw = urllib.request.urlopen(req, timeout=60).read()
+    try:
+        raw = urllib.request.urlopen(req, timeout=60).read()
+    except urllib.error.HTTPError as e:
+        kind = "sb_secret" if KEY.startswith("sb_secret") else "sb_publishable" if KEY.startswith("sb_publishable") else "JWT" if KEY.startswith("eyJ") else "невідомий формат"
+        print(f"Supabase відповів {e.code} (тип ключа: {kind}): {e.read().decode(errors='replace')[:300]}")
+        raise
     return json.loads(raw) if raw else None
 
 
