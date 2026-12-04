@@ -97,7 +97,9 @@ def push(title, body):
             print("Не надіслалось:", e)
 
 
-for row in rows() or []:
+all_rows = rows() or []
+print(f"Списків «Бажане» в хмарі: {len(all_rows)}; речей: {sum(len(r['data'] or []) for r in all_rows)}")
+for row in all_rows:
     items = row["data"] or []
     results, news = {}, []
     for w in items:
