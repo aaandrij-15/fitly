@@ -3,6 +3,11 @@
   --accent:#141414; --accent-ink:#FFFFFF; --chip:#EFECE6; --good:#2F7D4F; --warn:#B4641E; --bad:#B03A2E;
   --safe-b: env(safe-area-inset-bottom, 0px); --safe-t: env(safe-area-inset-top, 0px);
 }
+:root.luxe{
+  --bg:#FBF8F2; --card:#FFFEFB; --ink:#1C1712; --muted:#8C8171; --line:#E9DDC6;
+  --accent:#1C1712; --accent-ink:#E7CF9E; --chip:#F4EDE0; --good:#4E7A4B; --warn:#A77A2F; --bad:#9E3B2F; --gold:#B8955A;
+}
+:root.style{ /* кольори задаються з профілю (палітра «мого стилю») */ }
 :root.dark{
   --bg:#0E0E0F; --card:#1A1A1C; --ink:#F3F1EC; --muted:#9A968E; --line:#2A2A2D;
   --accent:#E9DCC4; --accent-ink:#141414; --chip:#242427; --good:#6CC08F; --warn:#E59A55; --bad:#E5776B;
@@ -103,3 +108,24 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 .g.picked{outline:3px solid var(--ink);outline-offset:-3px}
 .outfit button{background:none;border:0;padding:0}
 .thumbs img.main{outline:3px solid var(--ink);outline-offset:-3px}
+
+/* ---------- Тема «Дорога»: слонова кістка, шампань-золото, серифні заголовки ---------- */
+:root.luxe .logo{font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;letter-spacing:8px;font-size:22px;color:var(--gold)}
+:root.luxe .h,:root.luxe .h2{font-family:"Cormorant Garamond",Georgia,serif;font-weight:600;letter-spacing:.3px}
+:root.luxe .h{font-size:30px}
+:root.luxe .card{border-color:var(--line);border-radius:14px;box-shadow:0 1px 0 rgba(184,149,90,.08),0 10px 30px -18px rgba(28,23,18,.18)}
+:root.luxe .card b,:root.luxe .between b{font-family:"Cormorant Garamond",Georgia,serif;font-size:18px;font-weight:600}
+:root.luxe .btn{border-radius:10px;border-color:var(--line);letter-spacing:.4px}
+:root.luxe .btn.pri{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+:root.luxe .chip{border-radius:8px;border:1px solid var(--line);background:transparent}
+:root.luxe .chip.on{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+:root.luxe .tabbar{background:var(--card);border-top:1px solid var(--line)}
+:root.luxe .tabbar .act{color:var(--gold)}
+:root.luxe .tabbar .cam{background:var(--accent);color:var(--accent-ink);box-shadow:0 8px 22px rgba(28,23,18,.25),0 0 0 3px var(--bg),0 0 0 4px var(--gold)}
+:root.luxe .seg{background:var(--chip);border:1px solid var(--line)}
+:root.luxe .seg .on{background:var(--card);color:var(--ink);box-shadow:0 0 0 1px var(--gold) inset}
+:root.luxe .ava{background:linear-gradient(135deg,#D9C29A,#8C6B3E);box-shadow:0 0 0 2px var(--card),0 0 0 3px var(--gold)}
+:root.luxe .big{font-family:"Cormorant Garamond",Georgia,serif;font-weight:500;font-size:46px}
+:root.luxe .msg.st{border-color:var(--line)}
+:root.luxe .msg.me{background:var(--accent);color:var(--accent-ink)}
+:root.luxe .dots i.on{background:var(--gold)}

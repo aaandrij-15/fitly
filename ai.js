@@ -463,6 +463,15 @@ export async function pickHairstyle({ profile, items, frames, signal }) {
     } } });
 }
 
+// ---------- Палітра теми «Мій стиль» ----------
+export async function styleTheme({ profile, items }) {
+  const hex = { type: 'string', description: 'колір у форматі #RRGGBB' };
+  return ask({ system: stylistSystem(profile, wardrobeText(items)), effort: 'low',
+    content: `Склади палітру кольорів для інтерфейсу моєї програми-стиліста, яка найкраще передає МІЙ стиль в одязі (улюблені стилі, гардероб) і мій колоротип. Світла, спокійна, дорога, читабельна: фон світлий, текст темний з високим контрастом, акцент — характерний колір мого стилю (напр. оливковий, темно-синій, коньячний). Назви тему 2-3 словами.`,
+    schema: { type: 'object', additionalProperties: false, required: ['name', 'bg', 'card', 'ink', 'muted', 'line', 'accent', 'accentInk', 'chip', 'reason'],
+      properties: { name: { type: 'string' }, bg: hex, card: hex, ink: hex, muted: hex, line: hex, accent: hex, accentInk: hex, chip: hex, reason: { type: 'string', description: '1 речення, чому ці кольори' } } } });
+}
+
 // ---------- Образи на день ----------
 
 const OUTFITS_SCHEMA = {
