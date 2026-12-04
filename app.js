@@ -126,7 +126,7 @@ const THEMES = [
   { id: 'editorial', name: 'Editorial', note: 'fashion-журнал', bg: '#F3EFE8', ink: '#111111', accent: '#111111', gold: '#B8864B', edge: '#111', font: '"Playfair Display", serif', meta: '#F3EFE8' },
 ];
 // Старі назви тем → нові
-const normTheme = (t) => ({ luxe: 'olive', style: 'olive' }[t] || t || 'auto');
+const normTheme = (t) => ({ luxe: 'olive', style: 'olive' }[t] || (!t || t === 'auto' ? (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light') : t));
 function applyTheme() {
   const t = normTheme(state.profile?.theme);
   const root = document.documentElement;
@@ -2096,7 +2096,7 @@ function openProfile() {
     <div class="themes" id="theme">${THEMES.map((t) => `<button class="theme-card ${normTheme(p.theme) === t.id ? 'picked' : ''}" data-t="${t.id}" style="background:${t.bg};color:${t.ink};border-color:${t.edge}">
         <span class="sw" style="background:${t.accent}"></span><span class="sw" style="background:${t.gold}"></span>
         <b style="font-family:${t.font}">${t.name}</b><small>${t.note}</small></button>`).join('')}
-      <button class="theme-card ${p.theme === 'auto' ? 'picked' : ''}" data-t="auto" style="background:#F6F4F0;color:#141414;border-color:#bbb"><span class="sw" style="background:linear-gradient(90deg,#F6F4F0 50%,#0E0E0F 50%)"></span><b>Як у телефоні</b><small>денна / нічна сама</small></button></div>
+</div>
     <div class="card"><b>Ключ Claude API</b>
       <div class="sub" style="margin-top:4px">Потрібен, щоб Макс думав. Створюється на console.anthropic.com → API Keys. Зберігається тільки на цьому пристрої.</div>
       <input id="key" type="password" placeholder="sk-ant-…" value="${esc(ai.getKey())}" style="margin-top:8px"></div>
