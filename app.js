@@ -30,12 +30,12 @@ function toast(text) {
   setTimeout(() => t.remove(), 2600);
 }
 
-function sheet(html) {
+function sheet(html, onClose) {
   const bg = document.createElement('div');
   bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet"><div class="grab"></div><button class="x" aria-label="Закрити">✕</button>${html}</div>`;
   const sh = bg.firstElementChild;
-  const close = () => bg.remove();
+  const close = () => { if (!bg.isConnected) return; bg.remove(); onClose && onClose(); };
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
   sh.querySelector('.x').onclick = close;
   // Закриття свайпом вниз (коли вікно прокручене до самого верху)
@@ -2434,145 +2434,195 @@ cloud.onSyncStatus(async (st) => {
 });
 
 // ---------- ПРОФІЛЬ ----------
-function openProfile() {
+// ---------- Профіль: список як в iPhone + «що ще зробити»; кожен розділ — окрема сторінка, усе зберігається само ----------
+const PROF_STY = ['Streetwear', 'Old money', 'Класика', 'Casual', 'Мінімалізм', 'Спорт', 'Techwear'];
+const PROF_FIELDS = {
+  p_name: ['name', (v) => v.trim()], p_h: ['height', (v) => +v || ''], p_w: ['weight', (v) => +v || ''],
+  p_city: ['city', (v) => v.trim() || 'Львів'], p_walk: ['walkMin', (v) => +v || 0], p_heat: ['heat', (v) => v],
+  p_meas: ['measurements', (v) => v], p_inseam: ['inseam', (v) => v], p_outseam: ['outseam', (v) => v], p_foot: ['footLen', (v) => v],
+  p_insole: ['insole', (v) => v.trim()], p_shoe: ['shoeSize', (v) => v.trim()], p_footNote: ['footNote', (v) => v.trim()],
+  p_always: ['always', (v) => v.trim()], p_firm: ['firmLikes', (v) => v.trim()], p_notes: ['notes', (v) => v],
+};
+
+async function profileTodo() {
   const p = state.profile;
-  const STY = ['Streetwear', 'Old money', 'Класика', 'Casual', 'Мінімалізм', 'Спорт', 'Techwear'];
-  const s = sheet(`<div class="h" style="margin-top:0">Профіль</div>
-    <label class="f" style="margin-top:6px">Інтерфейс програми</label>
-    <div class="themes" id="theme">${THEMES.map((t) => `<button class="theme-card ${normTheme(p.theme) === t.id ? 'picked' : ''}" data-t="${t.id}" style="background:${t.bg};color:${t.ink};border-color:${t.edge}">
-        <span class="sw" style="background:${t.accent}"></span><span class="sw" style="background:${t.gold}"></span>
-        <b style="font-family:${t.font}">${t.name}</b><small>${t.note}</small></button>`).join('')}
-</div>
-    <div class="card"><b>Ключ Claude API</b>
-      <div class="sub" style="margin-top:4px">Потрібен, щоб Макс думав. Створюється на console.anthropic.com → API Keys. Зберігається тільки на цьому пристрої.</div>
-      <input id="key" type="password" placeholder="sk-ant-…" value="${esc(ai.getKey())}" style="margin-top:8px"></div>
-    <div class="row"><div style="flex:2"><label class="f">Ім'я</label><input id="p_name" value="${esc(p.name)}"></div>
+  const push = 'Notification' in window && Notification.permission === 'granted';
+  const all = [
+    [!!ai.getKey(), 'Додати ключ Claude — щоб Макс думав', 'keys'],
+    [!!(p.name && p.height && p.weight), "Ім'я, зріст і вага", 'about'],
+    [!!(p.inseam && p.insole), 'Виміряти внутрішній шов і устілку', 'body'],
+    [!!(await kv.get('tryonPhoto')), 'Фото для примірки', 'tryon'],
+    [!!getHfToken(), 'Токен Hugging Face — більше примірок', 'tryon'],
+    [!!p.styleProfile, 'Скріни outfits, що подобаються', 'style'],
+    [!!(p.bodyAnalysis || p.faceAnalysis), 'Аналіз фігури й обличчя', 'analysis'],
+    [push, 'Ранкове сповіщення о 7:00', 'push'],
+  ];
+  return { left: all.filter((x) => !x[0]), pct: Math.round((all.filter((x) => x[0]).length / all.length) * 100) };
+}
+
+function openProfile() {
+  const s = sheet('<div id="profMain"></div>');
+  const draw = async () => {
+    const p = state.profile;
+    const box = $('#profMain', s.el);
+    if (!box) return;
+    const { left, pct } = await profileTodo();
+    const theme = THEMES.find((t) => t.id === normTheme(p.theme))?.name || '';
+    const row = (id, title, val = '') => `<button class="prow" data-sec="${id}"><span>${title}</span><span class="sub">${esc(val)} ›</span></button>`;
+    box.innerHTML = `<div class="profhead"><span class="me-ava big"><span>${esc((p.name || 'Я')[0])}</span></span>
+        <div style="flex:1;min-width:0"><b style="font-size:19px">${esc(p.name || 'Твій профіль')}</b>
+        <div class="sub">${[p.height && p.height + ' см', p.weight && p.weight + ' кг', p.city].filter(Boolean).map(esc).join(' · ') || 'Заповни «Про мене»'}</div>
+        <div class="pbar"><div style="width:${pct}%"></div></div><div class="sub" style="font-size:12px">Профіль заповнено на ${pct}%</div></div></div>
+      ${left.length ? `<div class="todo-box"><b>Що ще зробити, щоб Макс знав тебе краще</b>${left.map(([, t, sec]) => `<button class="todo-row" data-sec="${sec}">○ ${esc(t)} <span>›</span></button>`).join('')}</div>` : ''}
+      <div class="pgroup">${row('about', 'Про мене', p.city || '')}${row('body', 'Тіло й розміри', p.inseam ? `шов ${p.inseam}` : '')}${row('style', 'Мій стиль')}</div>
+      <div class="pgroup">${row('tryon', 'Примірка на мені', getHfToken() ? 'токен ✓' : '')}${row('analysis', 'Аналіз фігури й обличчя', p.bodyAnalysis ? 'є' : '')}${row('max', 'Макс', 'обличчя')}</div>
+      <div class="pgroup">${row('theme', 'Інтерфейс', theme)}${row('keys', 'Ключ Claude і хмара', ai.getKey() ? '✓' : 'потрібен')}${row('push', 'Сповіщення', '7:00')}${row('backup', 'Резервна копія')}</div>
+      <div class="sub" style="text-align:center;margin-top:10px">Усе зберігається автоматично</div>`;
+    box.querySelectorAll('[data-sec]').forEach((b) => (b.onclick = () => profSection(b.dataset.sec, () => { draw(); render(); })));
+  };
+  draw();
+}
+
+function profSection(id, onDone) {
+  const p = state.profile;
+  const T = {
+    about: ['Про мене', `<div class="row"><div style="flex:2"><label class="f">Ім'я</label><input id="p_name" value="${esc(p.name)}"></div>
       <div style="flex:1"><label class="f">Зріст, см</label><input id="p_h" type="number" value="${esc(p.height)}"></div>
       <div style="flex:1"><label class="f">Вага, кг</label><input id="p_w" type="number" value="${esc(p.weight)}"></div></div>
     <div class="row"><div style="flex:2"><label class="f">Місто (погода)</label><input id="p_city" value="${esc(p.city)}"></div>
       <div style="flex:1"><label class="f">Пішки, хв</label><input id="p_walk" type="number" min="0" max="180" value="${esc(p.walkMin ?? 15)}"></div></div>
     <label class="f">Тепло / холод</label><textarea id="p_heat">${esc(p.heat)}</textarea>
-    <label class="f">Улюблені стилі</label><div class="chips" id="p_sty" style="flex-wrap:wrap">${STY.map((x) => `<button class="chip ${p.styles.includes(x) ? 'on' : ''}" data-s="${x}">${x}</button>`).join('')}</div>
-    <div class="card"><b>Найважливіше: довжина ніг і стопа</b>
-      <div class="sub" style="margin-top:4px">Макс перевіряє це в першу чергу для штанів, джинсів (особливо широких) і взуття. Можна заповнити пізніше.</div>
+    <label class="f">Що я люблю, навіть якщо Макс радить інакше</label><textarea id="p_firm" placeholder="Напр.: люблю обтягуючі футболки й кофти — підкреслюють м'язи">${esc(p.firmLikes || '')}</textarea>
+    <label class="f">Завжди при мені (телефон, чохол, годинник…)</label>${inp('p_always', p.always, 'iPhone 17 Pro сріблястий, чорний шкіряний чохол')}
+    <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>`],
+    body: ['Тіло й розміри', `<div class="sub">Макс перевіряє це в першу чергу для штанів, джинсів (особливо широких) і взуття.</div>
       <div class="row">${field('Нога по внутр. шву, см', `<input id="p_inseam" type="number" step="0.5" value="${esc(p.inseam || '')}" placeholder="90">`)}
         ${field('Штани від пояса до підлоги, см', `<input id="p_outseam" type="number" step="0.5" value="${esc(p.outseam || '')}" placeholder="115">`)}</div>
       <div class="row">${field('Довжина стопи, см', `<input id="p_foot" type="number" step="0.1" value="${esc(p.footLen || '')}" placeholder="29.5">`)}
         ${field('Устілка, що підходить, см', inp('p_insole', p.insole, '30.5–31'))}</div>
       <div class="row">${field('Звичайний розмір взуття', inp('p_shoe', p.shoeSize, '46'))}${field('Ширина / підйом стопи', inp('p_footNote', p.footNote, 'широка, високий підйом…'))}</div>
-    </div>
-    <label class="f">Мірки (заповнимо пізніше)</label><textarea id="p_meas" placeholder="Шия 41, груди 108, талія 88, плечі 50, рука 66, нога (внутр. шов) 88, стопа 29 см, взуття 45. Ідеально сідають: Zara L, Nike XL…">${esc(p.measurements)}</textarea>
-    <div class="card"><div class="row"><div class="ava" style="width:52px;height:52px"><img id="maxImg" src="${maxFace()}" alt=""></div>
-      <div style="flex:1"><b>Обличчя Макса</b><div class="sub">Можеш поставити будь-яке фото</div></div>
-      <button class="btn sm" id="maxBtn">Змінити</button></div></div>
-    <label class="f">Завжди при мені (телефон, чохол, годинник…)</label>${inp('p_always', p.always, 'iPhone 17 Pro сріблястий, чорний шкіряний чохол')}
-    <label class="f">Що я люблю, навіть якщо Макс радить інакше</label><textarea id="p_firm" placeholder="Напр.: люблю обтягуючі футболки й кофти — підкреслюють м'язи">${esc(p.firmLikes || '')}</textarea>
-    <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>
-    <div class="card"><b>Примірка на мені</b>
-      <div class="sub" style="margin-top:4px"><b>Як зробити найкраще фото:</b><br>
+      <label class="f">Інші мірки</label><textarea id="p_meas" placeholder="Шия 41, груди 108, талія 88, плечі 50, рука 66. Ідеально сідають: Zara L, Nike XL…">${esc(p.measurements)}</textarea>
+      <div class="sub" style="margin-top:6px">Порада: поміряй шов і устілку в джинсах і взутті, що сидять ідеально, і в картці речі постав «Як сидить: Ідеально» — Макс порівнюватиме нові речі з ними.</div>`],
+    style: ['Мій стиль', `<label class="f">Улюблені стилі</label><div class="chips" id="p_sty" style="flex-wrap:wrap">${PROF_STY.map((x) => `<button class="chip ${p.styles.includes(x) ? 'on' : ''}" data-s="${x}">${x}</button>`).join('')}</div>
+      <div class="card"><b>Що Макс зрозумів про мій стиль</b><div class="sub" id="sp" style="margin-top:6px;color:var(--ink)">${esc(p.styleProfile || 'Ще нічого — кинь скріни outfits, що подобаються (TikTok, Instagram, Pinterest).')}</div></div>
+      <button class="btn pri full" style="margin-top:4px" id="shots">Завантажити скріни</button>
+      <button class="btn full" style="margin-top:8px" id="styleMore">Усі мої скріни</button>
+      <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button>
+      <button class="btn full" style="margin-top:8px" id="bagsBtn">Сумки, які подобаються${p.bagStyle ? ' ✓' : ''}</button>`],
+    tryon: ['Примірка на мені', `<div class="sub"><b>Як зробити найкраще фото:</b><br>
         • <b>Одяг:</b> облягаючий і однотонний — термокофта й термоштани, або обтягуюча футболка й легінси/велосипедки; можна в білизні (боксери). Без худі, курток і широкого одягу — інакше нова річ ляже на «товсте» тіло.<br>
         • <b>Поза:</b> стоїш рівно обличчям до камери, ноги на ширині плечей, руки трохи відведені від тіла (не притиснуті й не в кишенях), волосся не закриває шию й плечі.<br>
         • <b>Кадр:</b> на весь зріст від голови до стоп (для штанів і взуття обов'язково), телефон на рівні пояса, вертикально, з 2–3 м — краще на таймері або хай хтось сфотографує, а не в дзеркало.<br>
         • <b>Фон і світло:</b> рівна світла стіна, денне світло спереду, без тіней і без інших людей у кадрі.<br>
         Безкоштовно; фото зберігається тільки на твоєму телефоні.</div>
       <div class="thumbs" id="tryPh"></div>
-      <button class="btn sm full" style="margin-top:8px" id="tryPhBtn">${I.cam} Моє фото для примірки</button>
-      <label class="f">Токен Hugging Face (необов'язково — більше примірок на день)</label>
+      <button class="btn pri full" style="margin-top:8px" id="tryPhBtn">${I.cam} Моє фото для примірки</button>
+      <label class="f">Токен Hugging Face (більше примірок на день)</label>
       <input id="hfTok" type="password" placeholder="hf_…" value="${esc(getHfToken())}" autocomplete="off">
-      <div class="sub" id="hfState" style="margin-top:4px">${getHfToken() ? '✓ Токен збережено на цьому пристрої' : 'Встав токен — збережеться одразу'}</div></div>
-    <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни outfits, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
-      <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
-      <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
-      <button class="btn full" style="margin-top:8px" id="swipeBtn">Свайпи: подобається / ні</button>
-      <button class="btn full" style="margin-top:8px" id="bagsBtn">Сумки, які подобаються${p.bagStyle ? ' ✓' : ''}</button>
-      <button class="btn pri full" style="margin-top:8px" id="styleMore">Детальніше: усі мої скріни</button></div>
-    <div class="card" id="cloudCard"></div>
-    <div class="card"><b>Аналіз фігури й обличчя</b>
-      <div class="sub" style="margin-top:4px">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
-      <div class="btns"><button class="btn sm" id="anBody">Фігура</button><button class="btn sm" id="anFace">Обличчя й зачіска</button></div>
+      <div class="sub" id="hfState" style="margin-top:4px">${getHfToken() ? '✓ Токен збережено на цьому пристрої' : 'Встав токен — збережеться одразу. Створюється на huggingface.co → Settings → Access Tokens → тип Read.'}</div>`],
+    analysis: ['Аналіз фігури й обличчя', `<div class="sub">Зніми коротке відео або кілька фото. Програма бере з нього кадри прямо на телефоні; Максу йдуть лише кадри для аналізу, а зберігається тільки текст порад — не фото й не відео.</div>
+      <div class="btns"><button class="btn" id="anBody">Фігура</button><button class="btn" id="anFace">Обличчя й зачіска</button></div>
       <button class="btn pri full" style="margin-top:8px" id="anHair">✂ Підібрати зачіску${p.hairResult ? ' (є підбір)' : ''}</button>
-      ${p.bodyAnalysis || p.faceAnalysis ? `<div class="btns">${p.bodyAnalysis ? '<button class="btn sm" id="seeBody">Мій аналіз фігури</button>' : ''}${p.faceAnalysis ? '<button class="btn sm" id="seeFace">Мій аналіз обличчя</button>' : ''}</div>` : ''}</div>
-    <div class="card"><b>Ранкове сповіщення о 7:00</b>
-      <div class="sub" style="margin-top:4px">Щоранку: погода й «Макс готовий підібрати outfits». Працює, коли FITLY додана на екран «Додому».</div>
-      <button class="btn full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div></div>
-    <div class="btns"><button class="btn" id="exp">Резервна копія</button><button class="btn" id="imp">Відновити</button></div>
-    <button class="btn pri full" style="margin-top:14px" id="psave">Зберегти</button>`);
+      ${p.bodyAnalysis || p.faceAnalysis ? `<div class="btns">${p.bodyAnalysis ? '<button class="btn sm" id="seeBody">Мій аналіз фігури</button>' : ''}${p.faceAnalysis ? '<button class="btn sm" id="seeFace">Мій аналіз обличчя</button>' : ''}</div>` : ''}`],
+    max: ['Макс', `<div class="card"><div class="row"><div class="ava" style="width:64px;height:64px"><img id="maxImg" src="${maxFace()}" alt=""></div>
+      <div style="flex:1"><b>Обличчя Макса</b><div class="sub">Можеш поставити будь-яке фото</div></div>
+      <button class="btn sm" id="maxBtn">Змінити</button></div></div>`],
+    theme: ['Інтерфейс', `<div class="themes" id="theme">${THEMES.map((t) => `<button class="theme-card ${normTheme(p.theme) === t.id ? 'picked' : ''}" data-t="${t.id}" style="background:${t.bg};color:${t.ink};border-color:${t.edge}">
+        <span class="sw" style="background:${t.accent}"></span><span class="sw" style="background:${t.gold}"></span>
+        <b style="font-family:${t.font}">${t.name}</b><small>${t.note}</small></button>`).join('')}</div>`],
+    keys: ['Ключ Claude і хмара', `<div class="card"><b>Ключ Claude API</b>
+      <div class="sub" style="margin-top:4px">Потрібен, щоб Макс думав. Створюється на console.anthropic.com → API Keys. Зберігається тільки на цьому пристрої.</div>
+      <input id="key" type="password" placeholder="sk-ant-…" value="${esc(ai.getKey())}" style="margin-top:8px" autocomplete="off">
+      <div class="sub" id="keyState" style="margin-top:4px">${ai.getKey() ? '✓ Ключ збережено' : 'Встав ключ — збережеться одразу'}</div></div>
+      <div class="card" id="cloudCard"></div>`],
+    push: ['Сповіщення', `<div class="sub">Щоранку о 7:00: погода й «Макс готовий підібрати outfits». А ще — коли річ із «Бажаного» подешевшає. Працює, коли FITLY додана на екран «Додому».</div>
+      <button class="btn pri full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div>`],
+    backup: ['Резервна копія', `<div class="sub">Файл з усім гардеробом і налаштуваннями — на випадок, якщо щось піде не так.</div>
+      <div class="btns"><button class="btn" id="exp">Зберегти копію</button><button class="btn" id="imp">Відновити з копії</button></div>`],
+  };
+  const [title, html] = T[id];
+  const s = sheet(`<div class="h" style="margin-top:0">${title}</div>${html}`, onDone);
   const el = s.el;
-  $('#p_sty', el).onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) b.classList.toggle('on'); };
-  $('#theme', el).onclick = (e) => {
+  // Автозбереження полів профілю
+  let t = null;
+  const save = async () => {
+    for (const [fid, [key, conv]] of Object.entries(PROF_FIELDS)) { const x = $('#' + fid, el); if (x) p[key] = conv(x.value); }
+    if ($('#p_sty', el)) p.styles = [...el.querySelectorAll('#p_sty .on')].map((b) => b.dataset.s);
+    await saveProfile();
+  };
+  const later = () => { clearTimeout(t); t = setTimeout(save, 500); };
+  el.addEventListener('input', (e) => { if (e.target.id?.startsWith('p_')) later(); });
+  el.addEventListener('change', (e) => { if (e.target.id?.startsWith('p_')) save(); });
+  const on = (sel, fn) => { const x = $(sel, el); if (x) x.onclick = fn; };
+
+  if ($('#p_sty', el)) $('#p_sty', el).onclick = (e) => { const b = e.target.closest('[data-s]'); if (b) { b.classList.toggle('on'); save(); } };
+  if ($('#theme', el)) $('#theme', el).onclick = (e) => {
     const b = e.target.closest('[data-t]'); if (!b) return;
     el.querySelectorAll('#theme [data-t]').forEach((x) => x.classList.toggle('picked', x === b));
     p.theme = b.dataset.t; applyTheme(); saveProfile();
   };
-  $('#shots', el).onclick = async () => {
+  on('#shots', async () => {
     const files = await pickFiles({ multiple: true });
     if (!files.length) return;
     $('#sp', el).innerHTML = loading('Макс вивчає твій смак…');
     try {
       const photos = [];
       for (const f of files) photos.push(await fileToJpeg(f, 900, 0.8));
-      await addStyleShots(photos); // зберігаємо всі скріни — їх видно в «Детальніше»
+      await addStyleShots(photos);
       const r = await ai.analyzeStyle({ profile: p, photos: photos.slice(0, 12) });
       p.styleProfile = `${r.summary} Стилі: ${r.styles.join(', ')}. Кольори: ${r.colors.join(', ')}. Силуети: ${r.silhouettes}. Ключові речі: ${r.key_items.join(', ')}. Уникати: ${r.avoid.join(', ')}.`;
       $('#sp', el).textContent = p.styleProfile;
       await saveProfile();
       toast('Твій стиль збережено. Можеш поправити в чаті.');
     } catch (e) { $('#sp', el).innerHTML = errBox(e); }
-  };
-  $('#styleMore', el).onclick = () => styleGallery();
-  $('#exp', el).onclick = exportBackup;
-  renderCloud($('#cloudCard', el));
-  $('#pushBtn', el).onclick = () => enablePush($('#pushOut', el));
-  $('#anBody', el).onclick = () => analysisFlow('body');
-  $('#anHair', el).onclick = () => hairSheet();
-  $('#seeBody', el) && ($('#seeBody', el).onclick = () => showAnalysis('body'));
-  $('#seeFace', el) && ($('#seeFace', el).onclick = () => showAnalysis('face'));
-  $('#anFace', el).onclick = () => analysisFlow('face');
-  $('#swipeBtn', el).onclick = () => { s.close(); swipeSheet(); };
-  $('#bagsBtn', el).onclick = () => bagsSheet();
-  $('#maxBtn', el).onclick = async () => {
+  });
+  on('#styleMore', () => styleGallery());
+  on('#swipeBtn', () => { s.close(); swipeSheet(); });
+  on('#bagsBtn', () => bagsSheet());
+  on('#exp', exportBackup);
+  on('#imp', importBackup);
+  if ($('#cloudCard', el)) renderCloud($('#cloudCard', el));
+  on('#pushBtn', () => enablePush($('#pushOut', el)));
+  on('#anBody', () => analysisFlow('body'));
+  on('#anFace', () => analysisFlow('face'));
+  on('#anHair', () => hairSheet());
+  on('#seeBody', () => showAnalysis('body'));
+  on('#seeFace', () => showAnalysis('face'));
+  on('#maxBtn', async () => {
     const [f] = await pickFiles();
     if (!f) return;
     customMax = await fileToJpeg(f, 400, 0.9);
     await kv.set('maxAvatar', customMax);
     $('#maxImg', el).src = customMax;
     toast('Нове обличчя Макса збережено');
-  };
-  kv.get('tryonPhoto').then((p) => { if (p) $('#tryPh', el).innerHTML = `<img src="${p}" alt="">`; });
-  $('#tryPhBtn', el).onclick = async () => {
+  });
+  if ($('#tryPh', el)) kv.get('tryonPhoto').then((ph) => { if (ph && $('#tryPh', el)) $('#tryPh', el).innerHTML = `<img src="${ph}" alt="">`; });
+  on('#tryPhBtn', async () => {
     const [f] = await pickFiles();
     if (!f) return;
-    const p = await fileToJpeg(f, 1400, 0.92);
-    await kv.set('tryonPhoto', p);
-    $('#tryPh', el).innerHTML = `<img src="${p}" alt="">`;
+    const ph = await fileToJpeg(f, 1400, 0.92);
+    await kv.set('tryonPhoto', ph);
+    $('#tryPh', el).innerHTML = `<img src="${ph}" alt="">`;
     toast('Фото для примірки збережено');
-  };
-  // Токен HF зберігаємо одразу при вставці — не треба шукати «Зберегти» внизу
-  const hfSave = () => {
-    const v = $('#hfTok', el).value.trim();
-    if (v && !/^hf_[A-Za-z0-9]{20,}$/.test(v)) { $('#hfState', el).innerHTML = '<span class="bad">Схоже, це не токен: він має починатися на hf_ і бути без пробілів</span>'; return; }
-    setHfToken(v);
-    $('#hfState', el).textContent = v ? '✓ Токен збережено на цьому пристрої' : 'Токен видалено';
-    if (v) toast('Токен Hugging Face збережено — примірок буде більше');
-  };
-  $('#hfTok', el).addEventListener('input', hfSave);
-  $('#hfTok', el).addEventListener('change', hfSave);
-  $('#imp', el).onclick = importBackup;
-  $('#psave', el).onclick = async () => {
-    ai.setKey($('#key', el).value);
-    setHfToken($('#hfTok', el).value);
-    Object.assign(p, {
-      name: $('#p_name', el).value.trim(), height: +$('#p_h', el).value || '', weight: +$('#p_w', el).value || '',
-      city: $('#p_city', el).value.trim() || 'Львів', walkMin: +$('#p_walk', el).value || 0, heat: $('#p_heat', el).value, measurements: $('#p_meas', el).value,
-      inseam: $('#p_inseam', el).value, outseam: $('#p_outseam', el).value, footLen: $('#p_foot', el).value,
-      insole: $('#p_insole', el).value.trim(), shoeSize: $('#p_shoe', el).value.trim(), footNote: $('#p_footNote', el).value.trim(),
-      always: $('#p_always', el).value.trim(),
-      firmLikes: $('#p_firm', el).value.trim(),
-      notes: $('#p_notes', el).value, styles: [...el.querySelectorAll('#p_sty .on')].map((b) => b.dataset.s),
+  });
+  if ($('#hfTok', el)) {
+    const hfSave = () => {
+      const v = $('#hfTok', el).value.trim();
+      if (v && !/^hf_[A-Za-z0-9]{20,}$/.test(v)) { $('#hfState', el).innerHTML = '<span class="bad">Схоже, це не токен: він має починатися на hf_ і бути без пробілів</span>'; return; }
+      setHfToken(v);
+      $('#hfState', el).textContent = v ? '✓ Токен збережено на цьому пристрої' : 'Токен видалено';
+      if (v) toast('Токен Hugging Face збережено — примірок буде більше');
+    };
+    $('#hfTok', el).addEventListener('input', hfSave);
+  }
+  if ($('#key', el)) {
+    $('#key', el).addEventListener('input', () => {
+      const v = $('#key', el).value.trim();
+      if (v && !/^sk-ant-\S{20,}$/.test(v)) { $('#keyState', el).innerHTML = '<span class="bad">Ключ має починатися на sk-ant- і бути без пробілів</span>'; return; }
+      ai.setKey(v);
+      $('#keyState', el).textContent = v ? '✓ Ключ збережено' : 'Ключ видалено';
     });
-    await saveProfile();
-    s.close(); toast('Збережено'); render();
-  };
+  }
 }
 
 async function exportBackup() {
