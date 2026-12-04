@@ -678,6 +678,9 @@ document.addEventListener('click', (e) => { const b = e.target.closest('[data-se
 const ACC_TYPES = ['Телефон / чохол', 'Навушники / чохол', 'Годинник', 'Ланцюжок / прикраса', 'Браслет', 'Каблучка', 'Кепка / шапка', 'Окуляри', 'Ремінь', 'Сумка / рюкзак', 'Шарф / рукавиці', 'Інше'];
 const PERF_TIME = ['Будь-коли', 'День', 'Вечір'];
 // Стилі речі (можна кілька) — якщо Макс не вгадав, обираєш сам
+// Вимоги до покупок — швидкі кнопки в «Шукати онлайн» (зберігаються в профілі, Макс враховує в усіх пошуках)
+const SHOP_REQS = ['Штани лягають на взуття (stacking)', 'Довжина L34 і більше / Tall', 'Висока посадка', 'Широкі / baggy', 'Щільний денім', 'Без рваних колін',
+  'Натуральні тканини', 'Обтягує по фігурі (футболки, светри)', 'Устілка підходить під мою стопу', 'Без великих логотипів', 'Не дорожче 2000 грн', 'Можна вживане (OLX, Vinted)'];
 const STYLES = ['Old money', 'Casual', 'Streetwear', 'Спорт / athleisure', 'Класика', 'Smart casual', 'Мінімалізм', 'Quiet luxury', 'Преппі',
   'Скейт', 'Workwear', 'Techwear', 'Gorpcore / outdoor', 'Мілітарі', 'Вінтаж / ретро', 'Y2K', 'Гранж', 'Рок', 'Скандинавський', 'Бізнес / офіс', 'Вечірній', 'Пляжний / курортний'];
 // Помітки: коли річ МОЖНА / НЕ МОЖНА пропонувати
@@ -1259,8 +1262,11 @@ async function viewShop() {
       ${tile('', I.belt, 'Ремінь', 'під взуття', 'data-pick-kind="belt"')}
       ${tile('wishTile', I.heart, 'Бажане', 'стежу за цінами')}
     </div>
-    <div class="card" id="searchCard" style="display:${state.searchOpen ? 'block' : 'none'}"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «чорна куртка до 3000 грн мого розміру»</div>
+    <div class="card" id="searchCard" style="display:${state.searchOpen ? 'block' : 'none'}"><b>Шукати онлайн</b><div class="sub" style="margin-top:4px">Наприклад: «сірі джинси baggy, щоб лягали на кросівки»</div>
       <div id="findStores"></div>
+      <label class="f">Мої вимоги до речей (Макс враховує в кожному пошуку)</label>
+      <div class="chips" id="reqChips" style="flex-wrap:wrap;margin:0">${SHOP_REQS.map((x) => `<button type="button" class="chip ${(state.profile.shopReqs || []).includes(x) ? 'on' : ''}" data-req="${esc(x)}">${esc(x)}</button>`).join('')}</div>
+      <textarea id="reqNote" placeholder="Свої вимоги: напр. джинси мають повністю лягати на кросівки, щільний денім, без рваних колін" style="margin-top:8px;min-height:60px">${esc(state.profile.shopNote || '')}</textarea>
       <div class="row" style="margin-top:8px"><input id="q" placeholder="Що шукаємо?"><button class="btn pri sm" id="find">Знайти</button></div></div>
     <div id="budget"></div>
     ${hist.length ? `<div class="h2">Нещодавно оцінював</div><div class="hscroll">${hist.slice(0, 12).map((h, k) => `<button class="hcard" data-h="${k}">
@@ -1282,11 +1288,21 @@ async function viewShop() {
   renderBudget();
   bindShopSeg();
   m.querySelectorAll('[data-pick-kind]').forEach((b) => (b.onclick = () => pickerSheet(b.dataset.pickKind)));
+  const saveReqs = async () => {
+    const p = state.profile;
+    p.shopReqs = [...document.querySelectorAll('#reqChips [data-req].on')].map((b) => b.dataset.req);
+    p.shopNote = ($('#reqNote')?.value || '').trim();
+    p.shopNotes = [...p.shopReqs, p.shopNote].filter(Boolean).join('; ');
+    await saveProfile();
+  };
+  $('#reqChips').onclick = (e) => { const b = e.target.closest('[data-req]'); if (!b) return; b.classList.toggle('on'); saveReqs(); };
+  $('#reqNote').onchange = saveReqs;
   $('#find').onclick = async () => {
+    await saveReqs();
     const q = $('#q').value.trim();
     if (!q) return;
     const st = (await kv.get('favStores')) || [];
-    openChatWith(`Знайди мені в інтернеті: ${q}.${st.length ? ` Шукай ТІЛЬКИ в магазинах: ${st.join(', ')}.` : ''} Дай 3-5 варіантів із цінами й посиланнями на конкретні товари, який розмір брати і як вписати в мій гардероб.`);
+    openChatWith(`Знайди мені в інтернеті: ${q}.${st.length ? ` Шукай ТІЛЬКИ в магазинах: ${st.join(', ')}.` : ''} ${state.profile.shopNotes ? ` МОЇ ВИМОГИ (обов'язково): ${state.profile.shopNotes}.` : ''} Дай 3-5 варіантів із цінами й посиланнями на конкретні товари, де є мій розмір і довжина, який розмір брати і як вписати в мій гардероб.`);
   };
   storeChips($('#findStores'));
   m.querySelectorAll('[data-h]').forEach((b) => (b.onclick = () => { const h = hist[+b.dataset.h]; showShopResult(h.r, h.photo || h.thumb, h.price); $('#res').scrollIntoView({ behavior: 'smooth' }); }));
@@ -1913,6 +1929,7 @@ function pickerSheet(kind) {
 
 // Швидкі запити до Макса: тренди, подарунок, челендж, фото
 const QUICK = [
+  ['📷 Чому так сидить? (фото)', '@photo:Подивись на це фото. Що це за річ і чому вона так сидить на ньому (довжина, як лягає на взуття, посадка)? Як мені отримати такий самий вигляд з моїм зростом і довжиною ніг — яку модель, довжину й розмір шукати, і де це є в наявності?'],
   ['Тренди сезону', 'Які чоловічі тренди цього сезону (пошукай в інтернеті свіжі)? Обери 3-5, які пасують саме мені, і скажи, як вписати їх у мій гардероб — що вже маю, а що варто докупити недорого.'],
   ['Підібрати подарунок', 'Допоможи підібрати подарунок (одяг, аксесуар або парфум) для іншої людини. Спершу постав мені 3-4 короткі питання: кому, привід, бюджет, розмір/стиль людини.'],
   ['Челендж тижня', 'Запропонуй мені стильний челендж на тиждень, щоб вийти із зони комфорту, але з моїм гардеробом (напр. «тиждень без чорного», «щодня один аксесуар»). Почни відповідь рядком «ЧЕЛЕНДЖ: <назва одним реченням>», далі коротко правила й ідеї outfits на 2-3 дні.', () => saveChallengeFromChat()],
@@ -1973,6 +1990,14 @@ async function viewChat() {
     const b = e.target.closest('[data-q]');
     if (!b) return;
     const [, text, after] = QUICK[+b.dataset.q];
+    if (text.startsWith('@photo:')) {
+      const files = await pickFiles({ multiple: true });
+      if (!files.length) return;
+      const imgs = [];
+      for (const f of files.slice(0, 4)) imgs.push(await fileToJpeg(f, 1600, 0.88));
+      await sendChat(text.slice(7), imgs);
+      return;
+    }
     await sendChat(text, []);
     if (after) after();
   };
