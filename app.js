@@ -597,10 +597,12 @@ function viewWardrobe() {
         <div class="cap">${esc(it.name)}${it.wears ? ` · ${it.wears}×` : ''}</div></button>`).join('')}</div>`
       : `<div class="card empty">Тут будуть твої речі на білому фоні, розкладені по розділах.<br>
         <button class="btn pri" id="add2">Сфотографувати річ</button></div>`}
+    ${items.some((i) => kindOf(i.category) === 'care') || state.filter === 'Доглядова косметика' ? `<div class="card"><div class="between"><div><b>Мій догляд</b><div class="sub" style="font-size:12.5px">Що з косметики потрібно, як користуватись і що купити</div></div><button class="btn sm" id="careAn">Аналіз Макса</button></div></div>` : ''}
     ${items.length >= 5 ? `<div class="card"><div class="between"><b>Ревізія гардероба</b><button class="btn sm" id="audit">Запитати Макса</button></div>
       <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>` : ''}`;
   $('#add').onclick = () => addItemFlow();
   $('#add2') && ($('#add2').onclick = () => addItemFlow());
+  $('#careAn') && ($('#careAn').onclick = () => careSheet());
   // Рядок розділів не стрибає на початок: зберігаємо прокрутку й показуємо вибраний розділ
   const catRow = $('#cats');
   catRow.scrollLeft = state.catsScroll || 0;
@@ -637,9 +639,35 @@ document.addEventListener('click', (e) => { const b = e.target.closest('[data-se
 // Тип речі визначає, які поля показувати
 const ACC_TYPES = ['Телефон / чохол', 'Навушники / чохол', 'Годинник', 'Ланцюжок / прикраса', 'Браслет', 'Каблучка', 'Кепка / шапка', 'Окуляри', 'Ремінь', 'Сумка / рюкзак', 'Шарф / рукавиці', 'Інше'];
 const PERF_TIME = ['Будь-коли', 'День', 'Вечір'];
+// Стилі речі (можна кілька) — якщо Макс не вгадав, обираєш сам
+const STYLES = ['Old money', 'Casual', 'Streetwear', 'Спорт / athleisure', 'Класика', 'Smart casual', 'Мінімалізм', 'Quiet luxury', 'Преппі',
+  'Скейт', 'Workwear', 'Techwear', 'Gorpcore / outdoor', 'Мілітарі', 'Вінтаж / ретро', 'Y2K', 'Гранж', 'Рок', 'Скандинавський', 'Бізнес / офіс', 'Вечірній', 'Пляжний / курортний'];
+// Помітки: коли річ МОЖНА / НЕ МОЖНА пропонувати
+const USE_TAGS = ['Тільки суха погода', 'Промокає — не в дощ і сніг', 'Слизька підошва — не в ожеледь', 'Брудниться — не в сльоту', 'Не для холоду', 'Не для спеки',
+  'Натирає — не для довгих прогулянок', 'Тисне — лише ненадовго', 'Мнеться — не в поїздку', 'Просвічує — лише з чимось під низ', 'Линяє — не з білим',
+  'Не для залу / поту', 'Тільки для залу / спорту', 'Тільки вдома', 'Лише на особливі випадки', 'Тільки вечір', 'Не на побачення', 'Не на офіційні події',
+  'Тягнеться — обережно', 'Зношена — тільки на дачу / роботу руками', 'Носити частіше', 'Поки не пропонувати'];
+const FITS = {
+  'Шорти': ['baggy', 'skater', 'jorts (широкі джинсові)', 'cargo', 'чинос / класичні', 'спортивні / athletic', 'relaxed', 'slim', 'board (пляжні)'],
+  'Штани і джинси': ['baggy', 'wide leg', 'straight', 'relaxed', 'slim', 'skinny', 'tapered', 'bootcut / flare', 'cargo', 'звичайна'],
+  top: ['oversize', 'boxy', 'звичайна', 'muscle fit', 'приталена/обтягуюча'],
+};
+const SHORT_LEN = ['Короткі (вище коліна, ~5")', 'Середні (~7")', 'До коліна (~9")', 'Нижче коліна (bermuda / long)'];
+const CARE_TYPES = ['Вмивання / очищення', 'Тонер', 'Сироватка', 'Зволожувальний крем', 'SPF / сонцезахист', 'Крем для очей', 'Скраб / пілінг', 'Маска',
+  'Бальзам для губ', 'Шампунь', 'Кондиціонер', 'Засіб для укладки', 'Догляд за бородою', 'Після гоління', 'Дезодорант', 'Гель для душу', 'Крем для тіла / рук', 'Інше'];
+const CARE_WHEN = ['Ранок', 'Вечір', 'Ранок і вечір', 'Кілька разів на тиждень', 'За потреби'];
+const fitsFor = (cat) => FITS[cat] || FITS.top;
+const stylesOf = (d) => d.styles?.length ? d.styles : String(d.style || '').split(/\s*[,/]\s*/).map((x) => STYLES.find((s) => s.toLowerCase() === x.toLowerCase())).filter(Boolean);
+const chipsBlock = (label, list, cur, attr) => `<label class="f">${label}</label>
+    <div class="chips" style="flex-wrap:wrap;margin:0">${list.map((x) => `<button type="button" class="chip ${cur.includes(x) ? 'on' : ''}" ${attr}="${esc(x)}">${esc(x)}</button>`).join('')}</div>`;
+const tagsBlock = (d) => `${chipsBlock('Помітки — коли Макс може її пропонувати', USE_TAGS, d.useTags || [], 'data-ustag')}
+    <label class="f">Своя помітка (необов'язково)</label>${inp('f_usenote', d.useNote, 'напр. підошва промокає, лише в суху погоду')}`;
+const styleBlock = (d) => chipsBlock('Стиль (можна кілька)', STYLES, stylesOf(d), 'data-sty');
+document.addEventListener('click', (e) => { const b = e.target.closest('[data-ustag],[data-sty]'); if (b) b.classList.toggle('on'); });
 const POWER = { 1: 'ледь чутний', 2: 'легкий', 3: 'середній', 4: 'сильний', 5: 'дуже сильний' };
 function kindOf(cat) {
   if (cat === 'Аксесуари') return 'acc';
+  if (cat === 'Доглядова косметика') return 'care';
   if (cat === 'Парфуми') return 'perf';
   if (cat === 'Кросівки' || cat === 'Взуття') return 'shoes';
   return 'clothes';
@@ -665,10 +693,17 @@ function itemFormInner(d) {
     ${seasonChips(d, 'Сезон, коли найкраще звучить')}
     <div class="row">${warmSel(d, POWER, 'Сила аромату')}</div>
     ${shop("Об'єм, мл")}`;
+  if (k === 'care') return `${head}
+    <div class="row">${field('Тип', `<select id="f_care">${opt(CARE_TYPES, d.careType, CARE_TYPES[CARE_TYPES.length - 1])}</select>`)}${field('Коли', `<select id="f_carewhen">${opt(CARE_WHEN, d.careWhen, CARE_WHEN[0])}</select>`)}</div>
+    <label class="f">Склад / активні компоненти</label>${inp('f_mat', d.material, 'ніацинамід, гіалуронка, SPF 50…')}
+    <label class="f">Для чого використовую</label>${inp('f_style', d.style, 'суха шкіра, прищики, після гоління…')}
+    ${shop("Об'єм, мл")}`;
   if (k === 'acc') return `${head}
     <div class="row">${field('Тип', `<select id="f_acc">${opt(ACC_TYPES, d.accType, ACC_TYPES[ACC_TYPES.length - 1])}</select>`)}${field('Колір', inp('f_color', d.color))}</div>
-    <div class="row">${field('Матеріал', inp('f_mat', d.material, 'сталь, шкіра…'))}${field('Стиль', inp('f_style', d.style, 'класика, спорт…'))}</div>
+    <div class="row">${field('Матеріал', inp('f_mat', d.material, 'сталь, шкіра…'))}</div>
     ${seasonChips(d, 'Коли носити (можна кілька)')}
+    ${styleBlock(d)}
+    ${tagsBlock(d)}
     ${shop('Модель / розмір')}`;
   const fitSel = (list) => field('Як сидить на мені', `<select id="f_fitres">${opt(['—', ...list], d.fitResult, '—')}</select>`);
   if (k === 'shoes') return `${head}
@@ -676,13 +711,18 @@ function itemFormInner(d) {
     <div class="row">${field('Устілка, см', inp('f_insole', d.insole, '30.5'))}${fitSel(['Ідеально', 'Тісне / мале', 'Велике'])}</div>
     ${seasonChips(d, 'Коли носити (можна кілька)')}
     <div class="row">${field('Утеплення', `<select id="f_ins">${opt(['Без утеплення', 'Утеплені', 'На хутрі'], d.insulation, 'Без утеплення')}</select>`)}${warmSel(d, WARMTH, 'Наскільки теплі')}</div>
+    ${styleBlock(d)}
+    ${tagsBlock(d)}
     ${shop('Розмір')}`;
   return `${head}
     <div class="row">${field('Колір', inp('f_color', d.color))}${field('Тканина', inp('f_mat', d.material))}</div>
     ${seasonChips(d, 'Коли носити (можна кілька)')}
     <div class="row">${field('Утеплення', `<select id="f_ins">${opt(INSULATION, d.insulation, INSULATION[0])}</select>`)}${field('Тканина за щільністю', `<select id="f_den">${opt(DENSITY, d.density, DENSITY[1])}</select>`)}</div>
     <div class="row">${warmSel(d, WARMTH, 'Наскільки тепла')}${field('Довжина', `<select id="f_len">${opt(LENGTHS, d.length, LENGTHS[1])}</select>`)}</div>
-    <div class="row">${field('Посадка', `<select id="f_fit">${opt(['oversize', 'звичайна', 'приталена/обтягуюча'], d.fit, 'звичайна')}</select>`)}</div>
+    <div class="row">${field('Посадка', `<select id="f_fit">${opt([...new Set([...fitsFor(d.category), d.fit].filter(Boolean))], d.fit, fitsFor(d.category).includes('звичайна') ? 'звичайна' : fitsFor(d.category)[0])}</select>`)}
+      ${d.category === 'Шорти' ? field('Довжина шортів', `<select id="f_shortlen">${opt(SHORT_LEN, d.shortLen, SHORT_LEN[1])}</select>`) : ''}</div>
+    ${styleBlock(d)}
+    ${tagsBlock(d)}
     ${d.category === 'Штани і джинси' || d.category === 'Спорт' ? `<div class="row">${field('Внутр. шов, см', inp('f_inseam', d.inseam, '86 або L34'))}${fitSel(['Ідеально', 'Закороткі', 'Задовгі'])}</div>` : ''}
     ${shop('Розмір')}`;
 }
@@ -700,10 +740,13 @@ function readForm(el, d) {
   const out = { ...d, name: (v('f_name') || '').trim() || 'Річ', category: v('f_cat'), ...readSeasons(el) };
   const map = { f_color: 'color', f_mat: 'material', f_fit: 'fit', f_ins: 'insulation', f_den: 'density', f_len: 'length',
     f_brand: 'brand', f_size: 'size', f_price: 'price', f_style: 'style', f_acc: 'accType', f_time: 'perfTime',
-    f_insole: 'insole', f_inseam: 'inseam', f_fitres: 'fitResult' };
+    f_insole: 'insole', f_inseam: 'inseam', f_fitres: 'fitResult', f_usenote: 'useNote', f_shortlen: 'shortLen', f_care: 'careType', f_carewhen: 'careWhen' };
   for (const [id, key] of Object.entries(map)) { const x = v(id); if (x !== undefined) out[key] = x; }
   const w = v('f_warm'); if (w !== undefined) out.warmth = +w;
+  if (el.querySelector('[data-sty]')) { out.styles = [...el.querySelectorAll('[data-sty].on')].map((b) => b.dataset.sty); out.style = out.styles.join(', '); }
+  if (el.querySelector('[data-ustag]')) out.useTags = [...el.querySelectorAll('[data-ustag].on')].map((b) => b.dataset.ustag);
   if (kindOf(out.category) !== 'clothes') { if (kindOf(out.category) !== 'shoes') out.insulation = ''; out.density = ''; out.length = ''; }
+  if (kindOf(out.category) === 'care') { out.seasons = []; out.season = ''; }
   return out;
 }
 
@@ -794,12 +837,14 @@ function itemDetails(it) {
   const k = kindOf(it.category);
   if (k === 'perf') return L('Ноти', it.material) + L('Характер', it.style) + L('Сила', it.warmth ? `${it.warmth}/5 — ${POWER[it.warmth] || ''}` : '')
     + L('Коли', [it.perfTime, seasons].filter(Boolean).join(' · ')) + L("Об'єм", it.size);
-  if (k === 'acc') return L('Тип', it.accType) + L('Матеріал', it.material) + L('Колір', it.color) + L('Стиль', it.style) + L('Коли носити', seasons) + L('Модель', it.size);
-  if (k === 'shoes') return L('Матеріал', it.material) + L('Коли носити', seasons)
+  const tags = [...(it.useTags || []), it.useNote].filter(Boolean).join(' · ');
+  if (k === 'care') return L('Тип', it.careType) + L('Коли', it.careWhen) + L('Склад', it.material) + L('Для чого', it.style) + L("Об'єм", it.size);
+  if (k === 'acc') return L('Помітки', tags) + L('Тип', it.accType) + L('Матеріал', it.material) + L('Колір', it.color) + L('Стиль', it.style) + L('Коли носити', seasons) + L('Модель', it.size);
+  if (k === 'shoes') return L('Помітки', tags) + L('Стиль', it.style) + L('Матеріал', it.material) + L('Коли носити', seasons)
     + L('Утеплення', it.insulation && it.insulation !== 'Без утеплення' ? it.insulation : '') + L('Тепло', it.warmth ? `${it.warmth}/5` : '') + L('Розмір', it.size)
     + L('Устілка', it.insole ? it.insole + ' см' : '') + L('Як сидить', it.fitResult && it.fitResult !== '—' ? it.fitResult : '');
-  return L('Коли носити', seasons) + L('Утеплення', it.insulation && it.insulation !== INSULATION[0] ? it.insulation : '')
-    + L('Тканина', [it.material, it.density].filter(Boolean).join(' · ')) + L('Довжина · посадка', it.length ? `${it.length} · ${it.fit || '—'}` : '')
+  return L('Помітки', tags) + L('Коли носити', seasons) + L('Утеплення', it.insulation && it.insulation !== INSULATION[0] ? it.insulation : '')
+    + L('Тканина', [it.material, it.density].filter(Boolean).join(' · ')) + L('Довжина · посадка', it.length ? `${it.shortLen || it.length} · ${it.fit || '—'}` : '')
     + L('Стиль · тепло', `${it.style || '—'} · ${it.warmth || '?'}/5`) + L('Розмір', it.size)
     + L('Внутр. шов', it.inseam) + L('Як сидить', it.fitResult && it.fitResult !== '—' ? it.fitResult : '');
 }
@@ -824,7 +869,7 @@ function itemSheet(it) {
     <button class="btn full" style="margin-top:10px" id="howStore">${it.storageGuide ? 'Як зберігати — поради Макса' : 'Як зберігати — запитати Макса'}</button>
     <button class="btn sm full" style="margin-top:8px" id="chkStore">${I.cam} Чи правильно я зберігаю? (фото/відео)</button>
     ${it.storageCheck ? `<div class="sub" style="margin-top:6px;text-align:center">Остання перевірка ${esc(it.storageCheck.date)}: <b>${esc(it.storageCheck.verdict)}</b></div>` : ''}
-    <div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Outfits з нею</button></div>
+    ${kindOf(it.category) === 'care' ? '<button class="btn full" style="margin-top:8px" id="careOne">Чи потрібен мені цей засіб? — аналіз Макса</button>' : `<div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Outfits з нею</button></div>`}
     ${kindOf(it.category) === 'clothes' ? `<button class="btn pri full" style="margin-top:8px" id="tryMe">Приміряти на мені</button>` : ''}
     ${(it.tryons || []).length ? `<div class="sub" style="margin-top:8px">Примірки:</div><div class="thumbs">${it.tryons.map((p) => `<img src="${p}" alt="" data-big="1">`).join('')}</div>` : ''}
     ${setBlock(it)}
@@ -883,14 +928,15 @@ function itemSheet(it) {
     toast('Фото оновлено');
     if (state.tab === 'wardrobe') viewWardrobe();
   };
-  $('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); };
+  $('#careOne', s.el) && ($('#careOne', s.el).onclick = () => { s.close(); careSheet(); });
+  $('#wash', s.el) && ($('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); });
   $('#howStore', s.el).onclick = () => storageSheet(itemById(it.id));
   $('#chkStore', s.el).onclick = () => checkStorageFlow(itemById(it.id));
   s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
   $('#toSet', s.el).onclick = () => { s.close(); pickSetItems(it); };
   $('#leaveSet', s.el) && ($('#leaveSet', s.el).onclick = async () => { await leaveSet(it); s.close(); itemSheet(itemById(it.id)); render(); });
   $('#tryMe', s.el) && ($('#tryMe', s.el).onclick = () => tryOnFlow(it.img, it.name, it.id));
-  $('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 outfits з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); };
+  $('#looks', s.el) && ($('#looks', s.el).onclick = () => { s.close(); openChatWith(`Склади 3 outfits з речею «${it.name}» (id ${it.id}) з мого гардероба. Для кожного — що з чим і куди підійде.`); });
   $('#save', s.el).onclick = async () => { await saveItem(readForm(s.el, it)); s.close(); render(); };
   $('#del', s.el).onclick = async () => {
     if (!confirm(`Видалити «${it.name}» з гардероба?`)) return;
@@ -1207,6 +1253,36 @@ async function bagToggle(cb, after, noRemember = false) {
   }
   if (!noRemember) localStorage.setItem('fitly_bag', cb.checked ? '1' : '0');
   after && after();
+}
+
+// ---------- Доглядова косметика: аналіз Макса ----------
+async function careSheet(fresh = false) {
+  const care = state.items.filter((i) => kindOf(i.category) === 'care');
+  const s = sheet(`<div class="h" style="margin-top:0">Мій догляд</div><div id="careBox"></div>`);
+  const box = $('#careBox', s.el);
+  if (!care.length) { box.innerHTML = '<div class="sub">Додай у гардероб засоби в розділ «Доглядова косметика» — сфотографуй баночку чи тюбик, Макс розпізнає.</div>'; return; }
+  let r = fresh ? null : await kv.get('careAnalysis');
+  const ids = care.map((i) => i.id).sort().join(',');
+  if (!r || r.ids !== ids) {
+    box.innerHTML = loading('Макс розбирає твою косметику…');
+    try {
+      r = { ...(await ai.analyzeCare({ profile: state.profile, items: care })), ids, date: today() };
+      await kv.set('careAnalysis', r);
+    } catch (e) { box.innerHTML = errBox(e); return; }
+  }
+  const V = (v) => /^Користу/i.test(v) ? 'ok' : /^Не потр|^Замін/i.test(v) ? 'bad' : '';
+  const steps = (a) => (a || []).length ? `<ol style="margin:6px 0 0;padding-left:20px">${a.map((x) => `<li>${esc(x)}</li>`).join('')}</ol>` : '<div class="sub">—</div>';
+  box.innerHTML = `${r.summary ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.summary)}</div></div>` : ''}
+    ${(r.items || []).map((x) => { const it = itemById(x.id); return `<div class="card"><div class="row" style="gap:10px;align-items:flex-start">
+      ${it ? `<img src="${it.img || NOPHOTO}" alt="" style="width:52px;height:52px;object-fit:contain;background:#fff;border-radius:10px;flex:none">` : ''}
+      <div style="flex:1"><b>${esc(it?.name || x.id)}</b><div class="${V(x.verdict)}" style="font-weight:600;margin-top:2px">${esc(x.verdict)}</div>
+      <div class="sub" style="margin-top:4px;color:var(--ink)">${esc(x.why)}</div>${x.how ? `<div class="sub" style="margin-top:4px">Як: ${esc(x.how)}</div>` : ''}</div></div></div>`; }).join('')}
+    <div class="card"><b>Ранок</b>${steps(r.morning)}<b style="display:block;margin-top:10px">Вечір</b>${steps(r.evening)}</div>
+    ${(r.missing || []).length ? `<div class="card"><b>Чого бракує — варто купити</b>${r.missing.map((m) => `<div style="margin-top:8px"><b>${esc(m.name)}</b>${m.price ? ` · ${esc(m.price)}` : ''}<div class="sub">${esc(m.why)}</div>${m.url ? `<a class="sub" href="${esc(m.url)}" target="_blank" rel="noopener">Відкрити →</a>` : ''}</div>`).join('')}</div>` : ''}
+    ${(r.dont_buy || []).length ? `<div class="card"><b>Не варто купувати</b><ul style="margin:6px 0 0;padding-left:18px">${r.dont_buy.map((x) => `<li>${esc(x)}</li>`).join('')}</ul></div>` : ''}
+    <div class="sub" style="text-align:center;margin-top:6px">Аналіз від ${esc(r.date || '')}</div>
+    <button class="btn full" style="margin-top:8px" id="careRe">Проаналізувати заново</button>`;
+  $('#careRe', s.el).onclick = () => { s.close(); careSheet(true); };
 }
 
 // ---------- Мій стиль: усі скріни (кожен — окремий запис, щоб синхронізувалися по одному) ----------
@@ -2245,7 +2321,12 @@ function openProfile() {
     <label class="f">Що я люблю, навіть якщо Макс радить інакше</label><textarea id="p_firm" placeholder="Напр.: люблю обтягуючі футболки й кофти — підкреслюють м'язи">${esc(p.firmLikes || '')}</textarea>
     <label class="f">Ще про мене</label><textarea id="p_notes">${esc(p.notes)}</textarea>
     <div class="card"><b>Примірка на мені</b>
-      <div class="sub" style="margin-top:4px">Сфотографуйся прямо, на весь зріст або до пояса, руки вздовж тіла, у простому одязі. Безкоштовно; зберігається тільки на телефоні.</div>
+      <div class="sub" style="margin-top:4px"><b>Як зробити найкраще фото:</b><br>
+        • <b>Одяг:</b> облягаючий і однотонний — термокофта й термоштани, або обтягуюча футболка й легінси/велосипедки; можна в білизні (боксери). Без худі, курток і широкого одягу — інакше нова річ ляже на «товсте» тіло.<br>
+        • <b>Поза:</b> стоїш рівно обличчям до камери, ноги на ширині плечей, руки трохи відведені від тіла (не притиснуті й не в кишенях), волосся не закриває шию й плечі.<br>
+        • <b>Кадр:</b> на весь зріст від голови до стоп (для штанів і взуття обов'язково), телефон на рівні пояса, вертикально, з 2–3 м — краще на таймері або хай хтось сфотографує, а не в дзеркало.<br>
+        • <b>Фон і світло:</b> рівна світла стіна, денне світло спереду, без тіней і без інших людей у кадрі.<br>
+        Безкоштовно; фото зберігається тільки на твоєму телефоні.</div>
       <div class="thumbs" id="tryPh"></div>
       <button class="btn sm full" style="margin-top:8px" id="tryPhBtn">${I.cam} Моє фото для примірки</button>
       <label class="f">Токен Hugging Face (необов'язково — більше примірок на день)</label>
