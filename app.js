@@ -2478,7 +2478,8 @@ function openProfile() {
       <div class="thumbs" id="tryPh"></div>
       <button class="btn sm full" style="margin-top:8px" id="tryPhBtn">${I.cam} Моє фото для примірки</button>
       <label class="f">Токен Hugging Face (необов'язково — більше примірок на день)</label>
-      <input id="hfTok" type="password" placeholder="hf_…" value="${esc(getHfToken())}"></div>
+      <input id="hfTok" type="password" placeholder="hf_…" value="${esc(getHfToken())}" autocomplete="off">
+      <div class="sub" id="hfState" style="margin-top:4px">${getHfToken() ? '✓ Токен збережено на цьому пристрої' : 'Встав токен — збережеться одразу'}</div></div>
     <div class="card"><b>Мій стиль</b><div class="sub" style="margin-top:4px">Кинь скріни outfits, що подобаються (TikTok, Instagram, Pinterest) — Макс зрозуміє твій смак.</div>
       <div class="sub" id="sp" style="margin-top:8px;color:var(--ink)">${esc(p.styleProfile || '')}</div>
       <button class="btn full" style="margin-top:10px" id="shots">Завантажити скріни</button>
@@ -2546,6 +2547,16 @@ function openProfile() {
     $('#tryPh', el).innerHTML = `<img src="${p}" alt="">`;
     toast('Фото для примірки збережено');
   };
+  // Токен HF зберігаємо одразу при вставці — не треба шукати «Зберегти» внизу
+  const hfSave = () => {
+    const v = $('#hfTok', el).value.trim();
+    if (v && !/^hf_[A-Za-z0-9]{20,}$/.test(v)) { $('#hfState', el).innerHTML = '<span class="bad">Схоже, це не токен: він має починатися на hf_ і бути без пробілів</span>'; return; }
+    setHfToken(v);
+    $('#hfState', el).textContent = v ? '✓ Токен збережено на цьому пристрої' : 'Токен видалено';
+    if (v) toast('Токен Hugging Face збережено — примірок буде більше');
+  };
+  $('#hfTok', el).addEventListener('input', hfSave);
+  $('#hfTok', el).addEventListener('change', hfSave);
   $('#imp', el).onclick = importBackup;
   $('#psave', el).onclick = async () => {
     ai.setKey($('#key', el).value);
