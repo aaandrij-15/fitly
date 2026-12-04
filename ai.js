@@ -428,7 +428,10 @@ export const STORES = {
   'Bershka': 'bershka.com', 'Zara': 'zara.com', 'Pull&Bear': 'pullandbear.com', 'Stradivarius': 'stradivarius.com',
   'Massimo Dutti': 'massimodutti.com', 'H&M': 'hm.com', 'COS': 'cos.com', 'Reserved': 'reserved.com', 'LC Waikiki': ['lcw.com', 'lcwaikiki.com', 'lcwaikiki.ua'], 'Mango': 'mango.com',
   'Nike': 'nike.com', 'Adidas': 'adidas.com', 'New Balance': 'newbalance.com', 'ASOS': 'asos.com',
-  'Answear': 'answear.ua', 'Intertop': 'intertop.ua', 'Rozetka': 'rozetka.com.ua', 'OLX': 'olx.ua', 'Vinted': 'vinted.com',
+  'Puma': 'puma.com', 'Under Armour': 'underarmour.com', 'The North Face': 'thenorthface.com', 'Carhartt WIP': 'carhartt-wip.com',
+  "Levi's": 'levi.com', 'Tommy Hilfiger': 'tommy.com', 'Calvin Klein': 'calvinklein.com', 'Ralph Lauren': 'ralphlauren.com', 'Lacoste': 'lacoste.com', 'Gant': 'gant.com',
+  'Answear': 'answear.ua', 'Intertop': 'intertop.ua', 'Modivo': 'modivo.ua', 'Kasta': 'kasta.ua', 'MD Fashion': 'md-fashion.com.ua', 'Megasport': 'megasport.ua',
+  'Rozetka': 'rozetka.com.ua', 'Prom.ua': 'prom.ua', 'Farfetch': 'farfetch.com', 'OLX': 'olx.ua', 'Shafa': 'shafa.ua', 'Vinted': 'vinted.com',
 };
 const storeRule = (stores) => (stores?.length
   ? `Шукай ТІЛЬКИ в цих магазинах: ${stores.join(', ')} (сайти: ${stores.flatMap((x) => [].concat(STORES[x] || [])).join(', ')}). Інші магазини не пропонуй.`
