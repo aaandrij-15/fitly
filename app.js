@@ -2102,6 +2102,9 @@ async function chatContext() {
   return lines.join('\n');
 }
 
+// Ліміт Claude: показуємо, що Макс чекає й продовжить сам
+window.addEventListener('fitly-limit-wait', (e) => toast(`Хвилинний ліміт Claude — Макс зачекає ${e.detail.sec} с і продовжить сам (спроба ${e.detail.tryNo} з 3)`));
+
 // Мітки [[подобається: …]] / [[не подобається: …]] у відповіді Макса: ховаємо й записуємо в профіль
 const TAG_RE = /\[\[\s*(не\s+)?подобається\s*:\s*([^\]]+?)\s*\]\]/gi;
 const stripTags = (t) => t.replace(TAG_RE, '').replace(/\[\[[^\]]*$/, '').trim();

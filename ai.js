@@ -23,11 +23,26 @@ function textOf(msg) {
   return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
 
+const hdr = (err, name) => { const h = err?.headers; return h ? (typeof h.get === 'function' ? h.get(name) : h[name]) : null; };
+// Скільки чекати після ліміту: беремо з відповіді Claude (retry-after), інакше 30 с
+const waitSec = (err) => Math.min(70, Math.max(5, Math.ceil(+hdr(err, 'retry-after') || 30)));
+const isLimit = (err) => err?.status === 429 || err?.status === 529 || /rate.?limit|overloaded/i.test(err?.message || '');
+const sleep = (ms, signal) => new Promise((res, rej) => {
+  const t = setTimeout(res, ms);
+  signal?.addEventListener('abort', () => { clearTimeout(t); rej(Object.assign(new Error('aborted'), { name: 'AbortError' })); }, { once: true });
+});
+// Програма показує «Макс чекає N с через ліміт» — подію ловить app.js
+const announceWait = (sec, tryNo) => window.dispatchEvent(new CustomEvent('fitly-limit-wait', { detail: { sec, tryNo } }));
+
 function friendly(err) {
   if (err?.name === 'AbortError' || /abort/i.test(err?.constructor?.name || '') || /aborted/i.test(err?.message || '')) return new Error('Зупинено');
   const s = err?.status;
   if (s === 401) return new Error('Ключ Claude API не підходить. Перевір його в профілі.');
-  if (s === 429) return new Error('Забагато запитів підряд. Зачекай хвилину й спробуй ще.');
+  if (s === 529) return new Error('Claude зараз перевантажений (це з їхнього боку). Спробуй за кілька хвилин.');
+  if (s === 429) {
+    const which = /input/i.test(err?.message || '') ? 'на обсяг тексту за хвилину (пошук в інтернеті читає цілі сторінки)' : /output/i.test(err?.message || '') ? 'на довжину відповідей за хвилину' : 'на кількість запитів за хвилину';
+    return new Error(`Спрацював хвилинний ліміт твого ключа Claude ${which}. Він скидається щохвилини — Макс уже чекав і пробував знову. Спробуй ще раз за хвилину. Свої ліміти видно на console.anthropic.com → Settings → Limits.`);
+  }
   if (s === 400 && /credit|balance/i.test(err.message || '')) return new Error('На рахунку Claude API закінчились кошти.');
   if (err instanceof Error && !s) return err;
   return new Error('Стиліст зараз недоступний: ' + (err?.message || err));
@@ -37,20 +52,31 @@ function friendly(err) {
 export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000, allowedDomains = [], signal }) {
   const c = client();
   const messages = [{ role: 'user', content }];
-  const params = { model: MODEL, max_tokens: maxTokens, system, messages, output_config: { effort }, ...FALLBACK };
+  // cache_control: повторні частини запиту (профіль, гардероб) беруться з кешу — дешевше й не з'їдають хвилинний ліміт
+  const params = { model: MODEL, max_tokens: maxTokens, system, messages, output_config: { effort }, cache_control: { type: 'ephemeral' }, ...FALLBACK };
   if (schema) params.output_config.format = { type: 'json_schema', schema };
   if (web) {
     params.tools = [
-      { type: 'web_search_20260209', name: 'web_search', max_uses: 8, ...(allowedDomains.length ? { allowed_domains: allowedDomains } : {}) },
-      { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 4 },
+      { type: 'web_search_20260209', name: 'web_search', max_uses: 6, ...(allowedDomains.length ? { allowed_domains: allowedDomains } : {}) },
+      // Сторінка магазину обрізається до головного (ціна, розміри, опис) — інакше одна сторінка з'їдає весь хвилинний ліміт
+      { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 4, max_content_tokens: 6000 },
     ];
   }
   let msg;
   try {
-    for (let i = 0; i < 4; i++) {
-      msg = await c.beta.messages.stream(params, signal ? { signal } : undefined).finalMessage();
+    for (let i = 0, waits = 0; i < 4;) {
+      try {
+        msg = await c.beta.messages.stream(params, signal ? { signal } : undefined).finalMessage();
+      } catch (e) {
+        if (!isLimit(e) || waits >= 3) throw e;
+        const sec = waitSec(e);
+        announceWait(sec, ++waits);
+        await sleep(sec * 1000, signal);
+        continue;
+      }
       if (msg.stop_reason !== 'pause_turn') break;
       messages.push({ role: 'assistant', content: msg.content });
+      i++;
     }
   } catch (e) {
     throw friendly(e);
@@ -612,21 +638,39 @@ export async function analyzeStyle({ profile, photos }) {
 
 // ---------- Чат ----------
 
-export function chatStream({ profile, items, history, onText, context = '', signal }) {
+export async function chatStream({ profile, items, history, onText, context = '', signal }) {
+  for (let waits = 0; ; waits++) {
+    let got = false;
+    try {
+      return await chatOnce({ profile, items, history, context, signal, onText: (t) => { got = true; onText(t); } });
+    } catch (e) {
+      if (got || !isLimit(e) || waits >= 3) throw friendly(e);
+      const sec = waitSec(e);
+      announceWait(sec, waits + 1);
+      try { await sleep(sec * 1000, signal); } catch (x) { throw friendly(x); }
+    }
+  }
+}
+
+function chatOnce({ profile, items, history, onText, context = '', signal }) {
   const c = client();
   const stream = c.beta.messages.stream({
     model: MODEL,
     max_tokens: 16000,
     system: [
-      { type: 'text', text: stylistSystem(profile, wardrobeText(items)) },
+      { type: 'text', text: stylistSystem(profile, wardrobeText(items)), cache_control: { type: 'ephemeral' } },
       { type: 'text', text: `ЗАРАЗ (дані з програми; спирайся на них, коли питає про сьогодні/завтра, погоду, «у чому я йду»):
 ${context || '—'}` },
     ],
     messages: history,
     output_config: { effort: 'low' },
-    tools: [{ type: 'web_search_20260209', name: 'web_search', max_uses: 4 }],
+    cache_control: { type: 'ephemeral' },
+    tools: [
+      { type: 'web_search_20260209', name: 'web_search', max_uses: 5 },
+      { type: 'web_fetch_20260209', name: 'web_fetch', max_uses: 3, max_content_tokens: 6000 },
+    ],
     ...FALLBACK,
   }, signal ? { signal } : undefined);
   stream.on('text', (t) => onText(t));
-  return stream.finalMessage().catch((e) => { throw friendly(e); });
+  return stream.finalMessage();
 }
