@@ -265,7 +265,7 @@ async function renderDayTip(off) {
       system: ai.stylistSystem(state.profile, ai.wardrobeText(state.items)),
       content: `Погода ${day} у місті ${state.place?.name || state.profile.city}: ${wx}. Куди йду: ${state.dayType}. Пішки на вулиці ~${state.profile.walkMin || 15} хв.
 Дай ОДНУ коротку пораду на ${day} (1-2 речення, до 160 символів): як одягнутись під цю погоду — шари, верхній одяг, взуття (врахуй, що мені завжди жарко, і помітки речей). Без вступу й привітань, без списків.`,
-      effort: 'low', maxTokens: 2000,
+      effort: 'low', maxTokens: 2000, model: ai.LITE,
     })).trim().replace(/^["«]|["»]$/g, '');
     if (t) { await kv.set(key, t); say(t); }
   } catch (e) { say('Не вийшло отримати пораду — підбери outfit кнопкою нижче.'); }

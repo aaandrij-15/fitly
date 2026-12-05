@@ -3,6 +3,8 @@ import Anthropic from 'https://esm.sh/@anthropic-ai/sdk@latest';
 import { dataUrlToBlock } from './images.js';
 
 export const MODEL = 'claude-opus-5-5';
+// Простіші задачі (порада дня, розпізнавання речі, перевірка ціни) — Sonnet 5.5, удвічі дешевший; чат, outfits і пошук речей — Opus
+export const LITE = 'claude-sonnet-5-5';
 const FALLBACK = { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' };
 
 export const CATEGORIES = [
@@ -49,11 +51,11 @@ function friendly(err) {
 }
 
 // Один запит. schema → відповідь гарантовано JSON. web → може шукати в інтернеті.
-export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000, allowedDomains = [], signal }) {
+export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000, allowedDomains = [], signal, model = MODEL }) {
   const c = client();
   const messages = [{ role: 'user', content }];
   // cache_control: повторні частини запиту (профіль, гардероб) беруться з кешу — дешевше й не з'їдають хвилинний ліміт
-  const params = { model: MODEL, max_tokens: maxTokens, system, messages, output_config: { effort }, cache_control: { type: 'ephemeral' }, ...FALLBACK };
+  const params = { model, max_tokens: maxTokens, system, messages, output_config: { effort }, cache_control: { type: 'ephemeral' }, ...FALLBACK };
   if (schema) params.output_config.format = { type: 'json_schema', schema };
   if (web) {
     params.tools = [
@@ -191,6 +193,7 @@ export async function recognizeItem(imageDataUrl, extra = '') {
 Взуття (кросівки, черевики, туфлі) — розділ «Кросівки» або «Взуття»: material = матеріал верху, insulation = чи утеплене.` }],
     schema: ITEM_SCHEMA,
     effort: 'low',
+    model: LITE,
   }));
 }
 
@@ -201,6 +204,7 @@ export async function itemFromLink(url) {
 Поверни ТІЛЬКИ JSON з полями: name, category (одне з: ${CATEGORIES.join(', ')}), color, material, seasons (масив з: Зима, Весна, Літо, Осінь), insulation (Без утеплення / На байці / флісі / Утеплена (синтепон, пух) / На хутрі), density (Тонка, легка (може просвічувати) / Середня / Щільна, груба), length (Коротка / укорочена / Середня (звичайна) / Довга / подовжена), warmth (1-5), fit (oversize/звичайна/приталена/обтягуюча), style, storage, care, brand, price, subtype (для аксесуарів — тип: Годинник / Ланцюжок / прикраса / Браслет / Каблучка / Кепка / шапка / Окуляри / Ремінь / Сумка / рюкзак / Шарф / рукавиці / Інше; для парфумів — Будь-коли / День / Вечір), image_url (пряме посилання на головне фото товару), image_urls (масив прямих посилань на ВСІ фото товару з галереї сторінки, до 8, у великому розмірі — і на моделі, і окремо річ без моделі; у Zara/Bershka/Pull&Bear фото без моделі зазвичай останні в галереї).`,
     web: true,
     effort: 'low',
+    model: LITE,
   }));
 }
 
@@ -343,6 +347,7 @@ export async function wishInfo(url, profile) {
  "sizes": "які розміри є, коротко", "image_url": "пряме посилання на головне фото", "fit_note": "1 речення про розмір/довжину для мене"}`,
     web: true,
     effort: 'low',
+    model: LITE,
   });
   r.price = typeof r.price === 'number' ? r.price : parseFloat(String(r.price || '').replace(/[^\d.,]/g, '').replace(',', '.')) || null;
   return r;
@@ -659,6 +664,7 @@ function chatOnce({ profile, items, history, onText, context = '', signal }) {
     max_tokens: 16000,
     system: [
       { type: 'text', text: stylistSystem(profile, wardrobeText(items)), cache_control: { type: 'ephemeral' } },
+      { type: 'text', text: `ДОВЖИНА ВІДПОВІДІ В ЧАТІ — як у месенджері: на коротке чи просте питання (так/ні, «що вдягнути зверху», «пасує?», «як прати?») — 1-3 речення, без вступів, підсумків і повторів питання. Розгорнуто й по пунктах — лише коли він просить детально або задача справді велика: підбір outfits, пошук і порівняння товарів, ревізія, розбір фото посадки. Навіть тоді — без води: головне спершу, максимум 5-7 коротких пунктів.` },
       { type: 'text', text: `ЗАРАЗ (дані з програми; спирайся на них, коли питає про сьогодні/завтра, погоду, «у чому я йду»):
 ${context || '—'}` },
     ],
