@@ -15,8 +15,8 @@ def limits(h):
 prompt = ("Знайди мені в інтернеті: сірі джинси baggy з довжиною L34 або більше, щоб лягали на кросівки. "
           "Дай 3 варіанти з цінами й посиланнями на конкретні товари в магазинах, що доставляють в Україну.")
 tools = [
-    {"type": "web_search_20260209", "name": "web_search", "max_uses": 5},
-    {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 3, "max_content_tokens": 6000},
+    {"type": "web_search_20260209", "name": "web_search", "max_uses": 20},
+    {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 10, "max_content_tokens": 6000},
 ]
 messages = [{"role": "user", "content": prompt}]
 for step in range(4):
