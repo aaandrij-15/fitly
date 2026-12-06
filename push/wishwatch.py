@@ -82,7 +82,7 @@ def check(url):
 Відкрий її (web_fetch) і визнач поточну ціну (зі знижкою, якщо є) і наявність. Якщо можна — які розміри є в наявності.
 Поверни ТІЛЬКИ JSON: {{"name": "...", "price": число або null, "old_price": число або null, "currency": "грн/€/$…",
  "in_stock": true|false|null, "sizes": "які розміри є, коротко"}}""",
-                 [{"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 3, "max_content_tokens": 6000}], LITE)
+                 [{"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 5, "max_content_tokens": 6000}], LITE)
     r["price"] = to_num(r.get("price"))
     return r
 
@@ -98,8 +98,8 @@ def alternatives(w, price):
 Поверни ТІЛЬКИ JSON: {{"same": [{{"store": "...", "price": число, "currency": "грн", "url": "https://...", "in_stock": true|false|null, "my_size": true|false|null, "used": true|false, "note": "коротко"}}],
  "similar": [{{"name": "...", "store": "...", "price": число, "currency": "грн", "url": "https://...", "my_size": true|false|null, "why": "1 речення"}}],
  "advice": "1-2 речення: що вигідніше брати"}}""",
-                 [{"type": "web_search_20260209", "name": "web_search", "max_uses": 6},
-                  {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 6, "max_content_tokens": 6000}])
+                 [{"type": "web_search_20260209", "name": "web_search", "max_uses": 12},
+                  {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 6, "max_content_tokens": 5000}])
     for x in (r.get("same") or []) + (r.get("similar") or []):
         x["price"] = to_num(x.get("price"))
     return {"date": TODAY, "same": r.get("same") or [], "similar": r.get("similar") or [], "advice": r.get("advice") or ""}
