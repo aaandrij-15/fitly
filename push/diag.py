@@ -15,14 +15,16 @@ def limits(h):
 prompt = ("Знайди мені в інтернеті: сірі джинси baggy з довжиною L34 або більше, щоб лягали на кросівки. "
           "Дай 3 варіанти з цінами й посиланнями на конкретні товари в магазинах, що доставляють в Україну.")
 tools = [
-    {"type": "web_search_20260209", "name": "web_search", "max_uses": 20},
-    {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 10, "max_content_tokens": 6000},
+    {"type": "web_search_20260209", "name": "web_search", "max_uses": 12},
+    {"type": "web_fetch_20260209", "name": "web_fetch", "max_uses": 6, "max_content_tokens": 5000},
 ]
+RULE = ("ЯК ШУКАТИ В ІНТЕРНЕТІ (економно й результативно): спершу 2-4 точні пошукові запити (модель + колір + розмір/довжина + магазин), потім відкривай (web_fetch) ЛИШЕ сторінки конкретних товарів, а не категорій чи пошуку магазину. "
+        "Якщо сторінка магазину не відкрилась (url_not_accessible — так буває з Rozetka, Intertop, MD Fashion), більше не відкривай цей магазин — бери ціну й назву з результатів пошуку і чесно познач «наявність розміру перевір на сайті». Не повторюй ті самі запити. Коли вже є 3-5 добрих варіантів — зупиняйся й відповідай.")
 messages = [{"role": "user", "content": prompt}]
 for step in range(4):
     try:
         raw = client.beta.messages.with_raw_response.create(
-            model=MODEL, max_tokens=16000, messages=messages, tools=tools,
+            model=MODEL, max_tokens=16000, system=RULE, messages=messages, tools=tools,
             output_config={"effort": "low"},
             betas=["server-side-fallback-2026-07-01"], fallbacks="default",
         )
