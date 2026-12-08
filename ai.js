@@ -636,7 +636,7 @@ const OUTFITS_SCHEMA = {
   },
 };
 
-export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge, note = '', mine = '', withBag = false, signal }) {
+export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge, note = '', mine = '', feedback = '', withBag = false, signal }) {
   const available = items.filter((i) => !i.inWash);
   return ask({ signal, 
     system: stylistSystem(profile, wardrobeText(available)),
@@ -645,7 +645,8 @@ export async function dailyOutfits({ profile, items, weather, dayType, walkMin, 
 Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
 Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.${note ? `
 ЙОГО КОМЕНТАР НА ЦЕЙ ДЕНЬ — НАЙВАЖЛИВІШЕ, відштовхуйся саме від нього в усіх трьох outfits: «${note}». Якщо коментар суперечить типу дня, часу пішки, прогнозу чи правилу не повторювати — вір коментарю. У why коротко скажи, як outfit відповідає коментарю. Якщо щось із нього неможливо виконати речами гардероба — чесно напиши в extras.` : ''}${mine ? `
-Outfits, які він склав сам (приклад його смаку; можеш запропонувати один із них, якщо пасує до дня, але не всі три): ${mine}.` : ''}
+Outfits, які він склав сам (приклад його смаку; можеш запропонувати один із них, якщо пасує до дня, але не всі три): ${mine}.` : ''}${feedback ? `
+Як йому було в попередніх outfits (вчися на цьому: те, що хвалив, — повторюй підхід; де було холодно, жарко, незручно чи не сподобалось — за схожої погоди зміни саме цю річ чи шар; уголос не переказуй): ${feedback}.` : ''}
 ${withBag ? 'З СУМКОЮ: у кожен outfit додай сумку — з гардероба (Аксесуари, тип «Сумка / рюкзак»), якщо є; якщо немає — в extras опиши, яку сумку з його вподобань взяти (форма, колір, матеріал) і чому.' : 'БЕЗ сумки — сумку не пропонуй.'}${challenge ? `
 Активний челендж тижня (дотримуйся): ${challenge}.` : ''}
 Перший образ — найкращий. Краще шари й термо, ніж надто тепла верхня річ (мовчки, не пояснюй це жаром). Речі на байці/флісі — теплі, годяться і взимку. У спеку бери тонкі легкі тканини; щільну футболку — на прохолодніший день або коли не можна, щоб просвічувало.
@@ -653,6 +654,43 @@ ${withBag ? 'З СУМКОЮ: у кожен outfit додай сумку — з 
 Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,
     schema: OUTFITS_SCHEMA,
   });
+}
+
+// ---------- «Я в магазині»: швидке рішення без пошуку в інтернеті, 1-3 речі (кілька — порівняння) ----------
+
+const QUICK_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['items', 'winner', 'winner_why'],
+  properties: {
+    items: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        required: ['name', 'score', 'verdict', 'why', 'size', 'check', 'item_ids'],
+        properties: {
+          name: { type: 'string', description: 'Коротка назва речі' },
+          score: { type: 'integer', description: 'Оцінка для нього, 1-10' },
+          verdict: { type: 'string', enum: ['Брати', 'Подумати', 'Не брати'] },
+          why: { type: 'string', description: 'Одне коротке речення: головна причина' },
+          size: { type: 'string', description: 'Який розмір/довжину/устілку брати, дуже коротко; порожньо, якщо розміру нема (парфум)' },
+          check: { type: 'string', description: 'Одна річ, яку треба перевірити на місці перед покупкою, до 12 слів' },
+          item_ids: { type: 'array', items: { type: 'string' }, description: '2-4 id речей з гардероба, з якими це носити' },
+        },
+      },
+    },
+    winner: { type: 'integer', description: 'Номер кращої речі (з 1); 0 — якщо річ одна або жодну не варто брати' },
+    winner_why: { type: 'string', description: 'Для кількох речей — одне речення, чому саме вона (або чому жодна); для однієї — порожньо' },
+  },
+};
+
+export async function quickVerdict({ profile, items, things, note, signal }) {
+  const content = [];
+  things.forEach((photos, i) => { content.push({ type: 'text', text: `РІЧ ${i + 1}:` }, ...photos.map(dataUrlToBlock)); });
+  content.push({ type: 'text', text: `Я зараз у магазині чи на базарі й маю вирішити швидко. На фото ${things.length > 1 ? `${things.length} речі на вибір — порівняй їх і назви кращу саме для мене` : 'одна річ'} (серед фото речі може бути етикетка, цінник або я в цій речі).${note ? ` Деталі: ${note}.` : ''}
+Скажи: брати чи ні, який розмір, з чим носити з мого гардероба. Зваж якість на вигляд, ціну (якщо видно), чи нема вже схожої речі в гардеробі. В інтернеті не шукай. Чого з фото не видно — не вигадуй, а винеси в check. Рівно ${things.length} елемент(и) в items, у тому ж порядку.` });
+  return ask({ signal, system: stylistSystem(profile, wardrobeText(items)), content, schema: QUICK_SCHEMA, effort: 'low', maxTokens: 6000 });
 }
 
 // ---------- Оцінка речі в магазині ----------

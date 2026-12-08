@@ -293,3 +293,5 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 .boprev .collage{height:230px;width:190px;aspect-ratio:auto}
 .bigcollage .collage{width:min(100%,320px)}
 .bosave{position:sticky;bottom:calc(-24px - var(--safe-b));margin-bottom:calc(-24px - var(--safe-b));padding:10px 0 calc(24px + var(--safe-b));background:var(--bg);z-index:3}
+.verdict{font-size:19px;font-weight:700}
+.btn.sm[disabled]{cursor:default}
