@@ -264,7 +264,7 @@ async function renderDayTip(off) {
     const t = String(await ai.ask({
       system: ai.stylistSystem(state.profile, ai.wardrobeText(state.items)),
       content: `Погода ${day} у місті ${state.place?.name || state.profile.city}: ${wx}. Куди йду: ${state.dayType}. Пішки на вулиці ~${state.profile.walkMin || 15} хв.
-Дай ОДНУ коротку пораду на ${day} (1-2 речення, до 160 символів): як одягнутись під цю погоду — шари, верхній одяг, взуття (врахуй, що мені завжди жарко, і помітки речей). Без вступу й привітань, без списків.`,
+Дай ОДНУ коротку пораду на ${day} (1-2 речення, до 160 символів): як одягнутись під цю погоду — шари, верхній одяг, взуття (врахуй помітки речей; про те, що мені жарко, не пиши). Без вступу й привітань, без списків.`,
       effort: 'low', maxTokens: 2000, model: ai.LITE,
     })).trim().replace(/^["«]|["»]$/g, '');
     if (t) { await kv.set(key, t); say(t); }
@@ -336,6 +336,21 @@ function editChosen(chosen, off) {
   };
 }
 
+// Записати outfit у щоденник. На завтра — лише план (носіння порахуємо, коли день настане); на сьогодні — одразу рахуємо
+async function wearOutfit(ids, title, off, dayType) {
+  const worn = await db.get('diary', dayDate(off));
+  const counted = worn && !worn.planned;
+  if (counted) for (const id of worn.ids) {
+    const it = !ids.includes(id) && itemById(id);
+    if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) });
+  }
+  if (!off) for (const id of ids) {
+    const it = !(counted && worn.ids.includes(id)) && itemById(id);
+    if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() });
+  }
+  await db.put('diary', { ...(worn || {}), date: dayDate(off), ids, title, dayType, planned: !!off });
+}
+
 // Вибір речі з гардероба (для заміни — спершу речі того самого розділу)
 function pickItem(category, exclude, onPick) {
   const pool = state.items.filter((x) => !exclude.includes(x.id) && !x.inWash);
@@ -368,6 +383,8 @@ async function renderOutfits(force = false) {
   const forDate = dayDate(off);
   const withBag = false; // сумку поки не носить — галочку прибрано з головної (повернемо, коли з'явиться сумка)
   const key = `outfits_${forDate}_${state.dayType}`;
+  const noteKey = `hero_note_${forDate}`; // коментар на день
+  let note = (await kv.get(noteKey)) || '';
   // Якщо outfit на цей день уже обрано — показуємо його (пропозиції Макса — по кнопці)
   let chosen = await db.get('diary', forDate);
   if (chosen?.planned && off === 0) {
@@ -378,8 +395,11 @@ async function renderOutfits(force = false) {
   if (chosen && !state.showSugg && !force) return renderChosen(box, chosen, off, forDate);
   let data = force ? null : await kv.get(key);
   if (!data) {
-    box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen2">← Мій обраний outfit</button>' : ''}<div class="card"><button class="btn pri full" id="gen">Підібрати 3 outfits</button>
-      <div class="sub" style="margin-top:8px;text-align:center">Макс врахує погоду, тип дня й те, що тобі завжди жарко</div></div>`;
+    box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen2">← Мій обраний outfit</button>' : ''}<div class="card"><label class="f" style="margin-top:0" for="dayNote">Що плануєш ${off ? 'завтра' : 'сьогодні'}? (необов'язково)</label>
+      <textarea id="dayNote" placeholder="Напр.: багато ходитиму, десь 2 години; вітряно; хочу світлі джинси">${esc(note)}</textarea>
+      <button class="btn pri full" style="margin-top:10px" id="gen">Підібрати 3 outfits</button>
+      <div class="sub" style="margin-top:8px;text-align:center">Макс відштовхнеться від твого коментаря, погоди й типу дня</div></div>`;
+    $('#dayNote').oninput = (e) => { note = e.target.value; kv.set(noteKey, note); };
     $('#backChosen2') && ($('#backChosen2').onclick = () => { state.showSugg = false; renderOutfits(); });
     $('#gen').onclick = async () => {
       const st = stopper();
@@ -390,6 +410,7 @@ async function renderOutfits(force = false) {
         const recent = diary.map((d) => `${d.date}: ${d.ids.map((id) => itemById(id)?.name).filter(Boolean).join(', ')}`).join('; ');
         const chal = await kv.get('challenge');
         data = await ai.dailyOutfits({
+          note: note.trim(), mine: await myOutfitsText(),
           withBag,
           signal: st.signal,
           challenge: chal && chal.until >= today() ? chal.text : '',
@@ -397,6 +418,7 @@ async function renderOutfits(force = false) {
           weather: state.weather ? (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
           dayType: (off ? 'ЗАВТРА — ' : '') + state.dayType, walkMin: state.profile.walkMin, recent,
         });
+        data.note = note.trim();
         await kv.set(key, data);
         state.outfitIdx = 0;
         renderOutfits();
@@ -421,6 +443,7 @@ async function renderOutfits(force = false) {
   const sameAsWorn = worn && worn.ids.join() === imgs.map((x) => x.id).join();
   box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen">← Мій обраний outfit</button>' : ''}<div class="card" id="outCard" style="touch-action:pan-y">
       <div class="between"><b>Outfit ${i + 1} з ${outs.length}</b><span class="sub">${esc(o?.style || '')}</span></div>
+      ${data.note ? `<div class="sub" style="margin-top:4px">Твій коментар: «${esc(data.note)}»</div>` : ''}
       <div style="font-weight:600;margin-top:6px">${esc(o?.title || '')}</div>
       <div class="outfit">${imgs.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div>
       <div class="sub" style="margin-top:10px">${esc(o?.why || '')}</div>
@@ -432,7 +455,7 @@ async function renderOutfits(force = false) {
         <button class="btn sm" id="nextO" aria-label="Наступний" style="padding:4px 12px">›</button></div>
       <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">${sameAsWorn ? (off ? '✓ Обрано на завтра' : '✓ Вдягнуто сьогодні') : worn ? 'Поміняти на цей' : (off ? 'Обираю на завтра' : 'Вдягаю')}</button></div>
       ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">${off ? 'На завтра обрано' : 'Сьогодні в щоденнику'}: «${esc(worn.title || 'інший outfit')}»</div>` : ''}
-      <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Підібрати заново</button>
+      <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Змінити коментар / підібрати заново</button>
     </div>
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
   const go = (d) => { state.outfitIdx = (i + d + outs.length) % outs.length; renderOutfits(); };
@@ -458,19 +481,7 @@ async function renderOutfits(force = false) {
   $('#backChosen') && ($('#backChosen').onclick = () => { state.showSugg = false; renderOutfits(); });
   $('#wear').onclick = async () => {
     if (sameAsWorn) return toast(off ? 'Цей outfit уже обрано на завтра' : 'Цей outfit уже записаний на сьогодні');
-    const newIds = imgs.map((x) => x.id);
-    // На завтра — лише план (носіння порахуємо, коли день настане); на сьогодні — одразу рахуємо
-    const counted = worn && !worn.planned;
-    if (counted) for (const id of worn.ids) {
-      if (newIds.includes(id)) continue;
-      const it = itemById(id);
-      if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) });
-    }
-    if (!off) for (const it of imgs) {
-      if (counted && worn.ids.includes(it.id)) continue;
-      await saveItem({ ...itemById(it.id), wears: (itemById(it.id).wears || 0) + 1, lastWorn: today() });
-    }
-    await db.put('diary', { ...(worn || {}), date: forDate, ids: newIds, title: o.title, dayType: state.dayType, planned: !!off });
+    await wearOutfit(imgs.map((x) => x.id), o.title, off, state.dayType);
     toast(off ? (worn ? 'Поміняв outfit на завтра' : 'Outfit на завтра обрано — Макс його бачить') : worn ? 'Поміняв outfit у щоденнику' : 'Записав у щоденник. Гарного дня!');
     state.showSugg = false;
     renderOutfits();
@@ -625,7 +636,131 @@ async function showLook(cacheKey, items, auto) {
 }
 
 // ---------- ГАРДЕРОБ ----------
+const wardSeg = () => `<div class="seg" id="wardSeg" style="margin:10px 0"><button data-w="items" class="${state.wardTab !== 'outfits' ? 'on' : ''}">Речі</button><button data-w="outfits" class="${state.wardTab === 'outfits' ? 'on' : ''}">Мої outfits</button></div>`;
+function bindWardSeg() {
+  $('#wardSeg').onclick = (e) => { const b = e.target.closest('[data-w]'); if (b) { state.wardTab = b.dataset.w; viewWardrobe(); } };
+}
+
+// ---------- Мої outfits (складаю сам) ----------
+const myOutfits = async () => (await kv.get('myOutfits')) || [];
+async function myOutfitsText() {
+  return (await myOutfits()).slice(0, 20).map((o) => { const its = o.ids.map(itemById).filter(Boolean); return its.length ? `«${o.title}»: ${its.map((x) => `${x.name} (id ${x.id}${x.inWash ? ', у пранні' : ''})`).join(', ')}` : ''; }).filter(Boolean).join('; ');
+}
+// Розкладка як на людині: верх → штани → взуття, збоку — аксесуари й парфуми
+function zoneOf(it) {
+  if (TOP_ORDER.includes(it.category)) return 'top';
+  if (it.category === 'Штани і джинси' || it.category === 'Шорти') return 'bottom';
+  if (it.category === 'Кросівки' || it.category === 'Взуття') return 'shoes';
+  if (it.category === 'Спорт') return /штан|брюк|джогер|шорт|легінс|тайтс/i.test(it.name) ? 'bottom' : /кросів|бутс|кед/i.test(it.name) ? 'shoes' : 'top';
+  return 'side';
+}
+function collage(ids) {
+  const its = ids.map(itemById).filter(Boolean);
+  const z = (n) => its.filter((x) => zoneOf(x) === n);
+  const tops = z('top').sort((a, b) => TOP_ORDER.indexOf(a.category) - TOP_ORDER.indexOf(b.category));
+  const pic = (x) => `<img src="${x.img || NOPHOTO}" alt="${esc(x.name)}">`;
+  const row = (cls, list) => (list.length ? `<div class="cl-${cls}">${list.map(pic).join('')}</div>` : '');
+  const side = z('side');
+  return `<div class="collage">${its.length ? `<div class="cl-main">${row('top', tops)}${row('bottom', z('bottom'))}${row('shoes', z('shoes'))}</div>${side.length ? `<div class="cl-side">${side.slice(0, 5).map(pic).join('')}${side.length > 5 ? `<span>+${side.length - 5}</span>` : ''}</div>` : ''}` : '<div class="cl-empty">Вибирай речі нижче — outfit збереться тут</div>'}</div>`;
+}
+
+async function viewMyOutfits() {
+  const m = main();
+  const list = await myOutfits();
+  if (state.tab !== 'wardrobe' || state.wardTab !== 'outfits') return;
+  m.innerHTML = `${header('', '')}
+    <div class="between"><div><div class="h">Гардероб</div><div class="sub">Outfits, які ти склав сам: ${list.length}</div></div>
+    <button class="btn pri sm" id="newOut">+ Створити outfit</button></div>${wardSeg()}
+    ${list.length ? `<div class="outgrid">${list.map((o) => `<button class="outcard" data-o="${o.id}">${collage(o.ids)}<b>${esc(o.title)}</b><span>${o.ids.filter(itemById).length} речей${o.ids.some((id) => itemById(id)?.inWash) ? ' · щось у пранні' : ''}</span></button>`).join('')}</div>`
+      : `<div class="card empty">Тут будуть outfits, які ти складеш сам зі своїх речей.<br><button class="btn pri" id="newOut2">Створити outfit</button></div>`}`;
+  bindWardSeg();
+  $('#newOut').onclick = () => buildOutfit();
+  $('#newOut2') && ($('#newOut2').onclick = () => buildOutfit());
+  m.querySelectorAll('[data-o]').forEach((b) => (b.onclick = () => myOutfitSheet(b.dataset.o)));
+}
+
+function buildOutfit(old) {
+  const pool = state.items.filter((x) => x.category !== 'Доглядова косметика');
+  if (!pool.length) return toast('Спершу додай речі в гардероб');
+  let ids = (old?.ids || []).filter(itemById);
+  let cat = 'Усе';
+  const cats = ['Усе', ...ai.CATEGORIES.filter((c) => pool.some((x) => x.category === c))];
+  const s = sheet(`<div class="h" style="margin-top:0">${old ? 'Змінити outfit' : 'Новий outfit'}</div>
+    <div id="boPrev" class="boprev"></div>
+    <input id="boName" placeholder="Назва, напр. «Універ, тепла осінь»" value="${esc(old?.title || '')}">
+    <div class="chips" id="boCats">${cats.map((c) => `<button class="chip ${c === cat ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <div class="grid" id="boGrid"></div>
+    <div class="bosave"><button class="btn pri full" id="boSave"></button></div>`);
+  const prev = () => { $('#boPrev', s.el).innerHTML = collage(ids); $('#boSave', s.el).textContent = ids.length ? `Зберегти outfit (${ids.length})` : 'Вибери речі'; };
+  const grid = () => {
+    $('#boGrid', s.el).innerHTML = pool.filter((x) => cat === 'Усе' || x.category === cat).map((x) => `<button class="g ${ids.includes(x.id) ? 'picked' : ''}" data-pick="${x.id}">${x.inWash ? '<span class="badge">прання</span>' : ''}<img src="${x.img || NOPHOTO}" alt="" loading="lazy"><div class="cap">${esc(x.name)}</div></button>`).join('');
+  };
+  prev(); grid();
+  $('#boGrid', s.el).onclick = (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const id = b.dataset.pick;
+    ids = ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id];
+    b.classList.toggle('picked', ids.includes(id));
+    prev();
+  };
+  $('#boCats', s.el).onclick = (e) => {
+    const b = e.target.closest('[data-c]');
+    if (!b) return;
+    cat = b.dataset.c;
+    s.el.querySelectorAll('#boCats .chip').forEach((x) => x.classList.toggle('on', x === b));
+    grid();
+  };
+  $('#boSave', s.el).onclick = async () => {
+    if (!ids.length) return toast('Вибери хоча б одну річ');
+    const list = await myOutfits();
+    const title = $('#boName', s.el).value.trim() || old?.title || `Outfit ${list.length + 1}`;
+    if (old) await kv.set('myOutfits', list.map((o) => (o.id === old.id ? { ...o, title, ids } : o)));
+    else await kv.set('myOutfits', [{ id: uid(), date: today(), title, ids }, ...list]);
+    s.close();
+    toast('Outfit збережено');
+    viewMyOutfits();
+  };
+}
+
+async function myOutfitSheet(id) {
+  const o = (await myOutfits()).find((x) => x.id === id);
+  if (!o) return;
+  const items = o.ids.map(itemById).filter(Boolean);
+  const order = ['top', 'bottom', 'shoes', 'side'];
+  const s = sheet(`<div class="h" style="margin-top:0">${esc(o.title)}</div>
+    <div class="bigcollage">${collage(o.ids)}</div>
+    <div class="btns"><button class="btn pri" id="moToday">Вдягаю сьогодні</button><button class="btn" id="moTom">На завтра</button></div>
+    <div id="lookBox"></div>
+    <div style="margin-top:12px">${[...items].sort((a, b) => order.indexOf(zoneOf(a)) - order.indexOf(zoneOf(b))).map((it) => `<button class="row" data-open="${it.id}" style="width:100%;text-align:left;gap:12px;padding:8px 0;border-bottom:1px solid var(--line)">
+      <img src="${it.img || NOPHOTO}" alt="" style="width:56px;height:56px;object-fit:contain;background:#fff;border-radius:10px;flex:none">
+      <div style="flex:1;min-width:0"><div style="font-size:14px">${esc(it.name)}</div><div class="sub" style="font-size:12px">${esc(it.category)}${it.inWash ? ' · у пранні' : ''}</div></div></button>`).join('')}</div>
+    <div class="btns"><button class="btn" id="moEdit">Змінити</button><button class="btn" id="moAsk">Спитати Макса</button></div>
+    <button class="btn danger full" style="margin-top:8px" id="moDel">Видалити outfit</button>`);
+  s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
+  const wear = async (off) => {
+    if (!items.length) return toast('У цьому outfit не лишилось речей');
+    const cur = await db.get('diary', dayDate(off));
+    if (cur && cur.ids.join() !== items.map((x) => x.id).join() && !confirm(`На ${off ? 'завтра' : 'сьогодні'} вже обрано «${cur.title || 'інший outfit'}». Поміняти на цей?`)) return;
+    await wearOutfit(items.map((x) => x.id), o.title, off, cur?.dayType || state.dayType);
+    s.close();
+    toast(off ? 'Outfit на завтра обрано' : 'Записав у щоденник. Гарного дня!');
+  };
+  $('#moToday', s.el).onclick = () => wear(0);
+  $('#moTom', s.el).onclick = () => wear(1);
+  $('#moEdit', s.el).onclick = () => { s.close(); buildOutfit(o); };
+  $('#moAsk', s.el).onclick = () => { s.close(); openChatWith(`Глянь outfit, який я склав сам, — «${o.title}»: ${items.map((x) => `${x.name} (id ${x.id})`).join(', ')}. Чи все пасує, куди й у яку погоду його вдягати, що б ти додав чи замінив?`); };
+  $('#moDel', s.el).onclick = async () => {
+    if (!confirm(`Видалити outfit «${o.title}»? Самі речі залишаться в гардеробі.`)) return;
+    await kv.set('myOutfits', (await myOutfits()).filter((x) => x.id !== id));
+    s.close();
+    viewMyOutfits();
+  };
+  if (items.length) showLook(`look_my_${items.map((x) => x.id).join('_')}`, items, false);
+}
+
 function viewWardrobe() {
+  if (state.wardTab === 'outfits') return viewMyOutfits();
   const m = main();
   const items = state.items;
   const wash = items.filter((i) => i.inWash).length;
@@ -634,7 +769,7 @@ function viewWardrobe() {
   const shown = state.filter === 'Усе' ? items : items.filter((i) => i.category === state.filter);
   m.innerHTML = `${header('', '')}
     <div class="between"><div><div class="h">Гардероб</div><div class="sub">${items.length} речей${wash ? ` · ${wash} у пранні` : ''}</div></div>
-    <button class="btn pri sm" id="add">+ Додати</button></div>
+    <button class="btn pri sm" id="add">+ Додати</button></div>${wardSeg()}
     <div class="chips" id="cats">${cats.map((c) => `<button class="chip ${c === state.filter ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}${c !== 'Усе' ? ` ${items.filter((i) => i.category === c).length}` : ''}</button>`).join('')}</div>
     ${items.length ? `<div class="grid">${shown.map((it) => `<button class="g" data-id="${it.id}">
         ${it.inWash ? '<span class="badge">прання</span>' : ''}${it.setId ? '<span class="badge set">комплект</span>' : ''}${it.loved ? '<span class="love-dot">♥</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
@@ -645,6 +780,7 @@ function viewWardrobe() {
     ${state.filter !== 'Усе' && state.filter !== 'Доглядова косметика' && shown.length ? `<div class="card"><div class="between"><div><b>Ревізія: ${esc(state.filter)}</b><div class="sub" style="font-size:12.5px">Лише цей відділ: що докупити, що зайве, що замінити</div></div><button class="btn sm pri" id="auditCat">Зробити ревізію</button></div></div>` : ''}
     ${items.length >= 5 ? `<div class="card"><div class="between"><b>Ревізія всього гардероба</b><button class="btn sm" id="audit">Запитати Макса</button></div>
       <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>` : ''}`;
+  bindWardSeg();
   $('#add').onclick = () => addItemFlow();
   $('#add2') && ($('#add2').onclick = () => addItemFlow());
   $('#careAn') && ($('#careAn').onclick = () => careSheet());
@@ -1976,7 +2112,7 @@ async function viewChat() {
       <button class="btn sm" id="clear">Нова розмова</button></div>
     <div class="chips" id="quick">${QUICK.map(([t], i) => `<button class="chip" data-q="${i}">${t}</button>`).join('')}</div>
     <div class="msgs" id="msgs">${msgs.length ? '' : `<div class="msg st">Привіт! Я Макс, твій стиліст. Питай що завгодно: що вдягнути, що купити, як поєднати, які парфуми взяти. Можеш кинути фото.</div>`}
-      ${msgs.map(bubble).join('')}</div>
+      ${msgs.map(bubble).join('')}${!chatBusy && msgs[msgs.length - 1]?.role === 'user' ? retryBox('Макс не встиг відповісти на останнє повідомлення.') : ''}${chatBusy ? '<div class="msg st" id="ghost"><span class="spin"></span><span class="sub livest">Макс відповідає…</span></div>' : ''}</div>
     <div class="composer"><button class="round" id="att" aria-label="Фото">${I.clip}</button>
       <input type="text" id="txt" placeholder="Напиши або скажи…" enterkeyhint="send">
       <button class="round" id="mic" aria-label="Голос">${I.mic}</button><button class="round pri" id="snd" aria-label="Надіслати">${I.send}</button></div>`;
@@ -1986,6 +2122,7 @@ async function viewChat() {
   requestAnimationFrame(toBottom);
   setTimeout(toBottom, 300);
   m.querySelectorAll('.msg img').forEach((im) => im.addEventListener('load', toBottom, { once: true }));
+  bindRetry();
   let pending = [];
   $('#clear').onclick = async () => { if (confirm('Почати нову розмову?')) { await kv.set('chat', []); viewChat(); } };
   $('#att').onclick = async () => {
@@ -2099,11 +2236,15 @@ async function chatContext() {
     const sug = await kv.get(`outfits_${dayDate(off)}_${state.dayType}`);
     if (sug?.outfits?.length) lines.push(`Запропоновані тобою outfits на ${off ? 'завтра' : 'сьогодні'} (${state.dayType}): ` + sug.outfits.map((o, i) => `${i + 1}) «${o.title}»: ${names(o.item_ids || [])}`).join('; ') + '.');
   }
+  const mine = await myOutfitsText();
+  if (mine) lines.push('Outfits, які він склав сам (вкладка «Мої outfits»): ' + mine + '.');
   return lines.join('\n');
 }
 
 // Ліміт Claude: показуємо, що Макс чекає й продовжить сам
 window.addEventListener('fitly-limit-wait', (e) => toast(`Хвилинний ліміт Claude — Макс зачекає ${e.detail.sec} с і продовжить сам (спроба ${e.detail.tryNo} з 3)`));
+
+window.addEventListener('fitly-net-retry', (e) => toast(`Слабкий інтернет — пробую ще раз (${e.detail.tryNo} з 3)`));
 
 // Мітки [[подобається: …]] / [[не подобається: …]] у відповіді Макса: ховаємо й записуємо в профіль
 const TAG_RE = /\[\[\s*(не\s+)?подобається\s*:\s*([^\]]+?)\s*\]\]/gi;
@@ -2121,33 +2262,75 @@ async function rememberLikes(text) {
   return stripTags(text);
 }
 
+// Питання без відповіді не губиться: фото лежать тут (лише на цьому пристрої), поки Макс не відповість
+const PENDING = 'hero_chat_pending';
+const retryBox = (msg) => `<div class="err" id="retryBox">${esc(msg)}<div class="btns"><button class="btn sm pri" id="retryChat">Надіслати ще раз</button></div></div>`;
+function bindRetry() { const b = $('#retryChat'); if (b) b.onclick = () => retryChat(); }
+async function retryChat() {
+  if (chatBusy) return;
+  const msgs = (await kv.get('chat')) || [];
+  if (msgs[msgs.length - 1]?.role !== 'user') return;
+  $('#retryBox')?.remove();
+  await answerChat((await kv.get(PENDING)) || []);
+}
+let netFailed = false;
+// Інтернет з'явився — пробуємо самі
+window.addEventListener('online', () => { if (netFailed && state.tab === 'chat') { netFailed = false; retryChat(); } });
+
 async function sendChat(text, imgs) {
   if (chatBusy) return toast('Макс ще відповідає…');
   chatBusy = true;
-  const msgs = (await kv.get('chat')) || [];
-  const thumbs = [];
-  for (const p of imgs) thumbs.push(await shrink(p));
-  msgs.push({ role: 'user', text, imgs: thumbs });
-  await kv.set('chat', msgs);
-  const box = $('#msgs');
-  if ($('#txt')) $('#txt').value = '';
-  box.insertAdjacentHTML('beforeend', bubble({ role: 'user', text, imgs: thumbs }) + '<div class="msg st" id="live"><span class="spin"></span></div>');
-  window.scrollTo(0, document.body.scrollHeight);
+  try {
+    const msgs = (await kv.get('chat')) || [];
+    const thumbs = [];
+    for (const p of imgs) thumbs.push(await shrink(p));
+    // Попереднє питання лишилось без відповіді — його фото теж надсилаємо
+    const left = msgs[msgs.length - 1]?.role === 'user' ? (await kv.get(PENDING)) || [] : [];
+    imgs = [...left, ...imgs].slice(-4);
+    msgs.push({ role: 'user', text, imgs: thumbs });
+    await kv.set(PENDING, imgs);
+    await kv.set('chat', msgs);
+    $('#retryBox')?.remove();
+    if ($('#txt')) $('#txt').value = '';
+    $('#msgs')?.insertAdjacentHTML('beforeend', bubble({ role: 'user', text, imgs: thumbs }));
+  } finally { chatBusy = false; }
+  await answerChat(imgs);
+}
 
-  // Історія для Claude: останні 30 повідомлень, фото — лише в останньому.
-  const recent = msgs.slice(-30);
-  const history = recent.map((x, k) => {
-    if (x.role === 'assistant') return { role: 'assistant', content: x.text };
-    const content = [];
-    if (k === recent.length - 1) for (const p of imgs) { const [h, d] = p.split(','); content.push({ type: 'image', source: { type: 'base64', media_type: h.slice(5, h.indexOf(';')), data: d } }); }
-    else if (x.imgs?.length) content.push({ type: 'text', text: '[тут було фото]' });
-    content.push({ type: 'text', text: x.text });
-    return { role: 'user', content };
-  });
-  while (history.length && history[0].role !== 'user') history.shift();
+async function answerChat(imgs) {
+  if (chatBusy) return;
+  chatBusy = true;
+  netFailed = false;
+  cloud.holdSync(true);
+  const msgs = (await kv.get('chat')) || [];
+  $('#msgs')?.insertAdjacentHTML('beforeend', '<div class="msg st" id="live"></div>');
+  const live = $('#live') || document.createElement('div');
+  let status = '';
+  const setStatus = (t) => { status = t; if (!out && live.isConnected) live.innerHTML = `<span class="spin"></span><span class="sub livest">${esc(t)}</span>`; };
+
+  // Історія для Claude: останні 30 повідомлень; повні фото — в останньому, зі старіших — до 6 мініатюр (щоб порівнював)
+  const recent = msgs.slice(-30).filter((x) => x.role === 'user' || (x.text || '').trim());
+  const toImg = (p) => { const [h, d] = p.split(','); return { type: 'image', source: { type: 'base64', media_type: h.slice(5, h.indexOf(';')), data: d } }; };
+  const withThumb = new Set();
+  let nThumb = 0;
+  for (let k = recent.length - 2; k >= 0; k--) if (recent[k].imgs?.length && nThumb + recent[k].imgs.length <= 6) { nThumb += recent[k].imgs.length; withThumb.add(k); }
+  const build = (photos) => {
+    const h = recent.map((x, k) => {
+      if (x.role === 'assistant') return { role: 'assistant', content: x.text };
+      const content = [];
+      if (k === recent.length - 1) content.push(...photos.map(toImg));
+      else if (withThumb.has(k)) content.push(...x.imgs.map(toImg));
+      else if (x.imgs?.length) content.push({ type: 'text', text: '[тут було фото]' });
+      content.push({ type: 'text', text: x.text });
+      return { role: 'user', content };
+    });
+    while (h.length && h[0].role !== 'user') h.shift();
+    return h;
+  };
 
   let out = '';
-  const live = $('#live');
+  setStatus('Надсилаю…');
+  window.scrollTo(0, document.body.scrollHeight);
   const chatAbort = new AbortController();
   const snd = $('#snd');
   if (snd) { snd.innerHTML = '⏹'; snd.setAttribute('aria-label', 'Зупинити'); snd.onclick = () => chatAbort.abort(); }
@@ -2170,10 +2353,15 @@ async function sendChat(text, imgs) {
   window.addEventListener('scroll', onScroll, { passive: true });
   const unfollow = () => { ['wheel', 'touchstart', 'touchend', 'scroll'].forEach((t, i) => window.removeEventListener(t, [onWheel, onTouchStart, onTouchEnd, onScroll][i])); };
   try {
+    if (navigator.onLine === false) throw Object.assign(new Error('Немає інтернету.'), { net: true });
+    const small = [];
+    for (const p of imgs) small.push(await fileToJpeg(await (await fetch(p)).blob(), 800, 0.7));
     const final = await ai.chatStream({
       signal: chatAbort.signal,
       context: await chatContext(),
-      profile: state.profile, items: state.items, history,
+      profile: state.profile, items: state.items, history: build(imgs), historyLite: imgs.length ? build(small) : null,
+      onStatus: setStatus,
+      onRestart: (kept) => { out = kept; if (!out) setStatus(status); },
       onText: (t) => {
         out += t;
         if (!live.isConnected) return;
@@ -2183,10 +2371,11 @@ async function sendChat(text, imgs) {
       },
     });
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
-    out = final.content.filter((b) => b.type === 'text').map((b) => b.text).join('') || out;
+    out = final.text || out;
     out = await rememberLikes(out);
     msgs.push({ role: 'assistant', text: out });
     await kv.set('chat', msgs);
+    await kv.set(PENDING, []);
     if (live.isConnected) { live.innerHTML = md(out); live.removeAttribute('id'); }
     else if (state.tab === 'chat') viewChat(); // сторінку перемалювали під час відповіді — показуємо збережене
   } catch (e) {
@@ -2197,13 +2386,15 @@ async function sendChat(text, imgs) {
       await kv.set('chat', msgs);
       if (live.isConnected) { live.innerHTML = md(out) + '<div class="sub" style="margin-top:6px">⏹ зупинено</div>'; live.removeAttribute('id'); }
     } else {
-      if (live.isConnected) live.outerHTML = e.message === 'Зупинено' ? '<div class="sub" style="text-align:center">⏹ Зупинено</div>' : errBox(e);
-      else toast(e.message || 'Макс не відповів');
-      msgs.pop();
-      await kv.set('chat', msgs);
+      // Питання й фото лишаються в чаті — можна надіслати ще раз одним натиском
+      netFailed = !!e.net;
+      const why = e.message === 'Зупинено' ? 'Зупинено.' : `${e.message || 'Макс не відповів.'} Твоє повідомлення${imgs.length ? ' й фото' : ''} збережено.`;
+      live.remove(); $('#ghost')?.remove();
+      if ($('#msgs')) { $('#retryBox')?.remove(); $('#msgs').insertAdjacentHTML('beforeend', retryBox(why)); bindRetry(); window.scrollTo(0, document.body.scrollHeight); }
+      else toast('Макс не відповів — повідомлення збережено в чаті');
     }
   } finally {
-    chatBusy = false; unfollow();
+    chatBusy = false; unfollow(); cloud.holdSync(false);
     if (state.tab === 'chat' && $('#snd')) { const b = $('#snd'); b.innerHTML = I.send; b.setAttribute('aria-label', 'Надіслати'); b.onclick = () => chatSend && chatSend(); }
   }
 }
@@ -2683,6 +2874,13 @@ async function saveShopPhotos() {
   setTimeout(() => checkWishlist(true), 4000); // бажане: раз на день, у фоні
   if (!state.profile.name) openProfile();
   else if (!ai.getKey()) setTimeout(() => toast('Додай ключ Claude API у профілі — кружечок угорі'), 800);
+  // Нова версія завантажилась одразу після відкриття — показуємо її, якщо ти ще нічого не почав робити
+  if (navigator.serviceWorker?.controller) {
+    const t0 = Date.now();
+    let touched = false;
+    document.addEventListener('pointerdown', () => { touched = true; }, { once: true });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!touched && !chatBusy && !fromMorning && Date.now() - t0 < 15000) location.reload(); });
+  }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
 })();

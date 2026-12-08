@@ -8,9 +8,17 @@ const CODES = {
   95: 'гроза', 96: 'гроза з градом', 99: 'гроза з градом',
 };
 
+// Погода не має тримати програму на слабкому інтернеті: 8 секунд — і далі без неї
+async function fetch8(url) {
+  const c = new AbortController();
+  const t = setTimeout(() => c.abort(), 8000);
+  try { const r = await fetch(url, { signal: c.signal }); const j = await r.json(); return { ok: r.ok, json: async () => j }; }
+  catch { throw new Error('немає зв\'язку'); } finally { clearTimeout(t); }
+}
+
 export async function geocode(city) {
   const url = `https://geocoding-api.open-meteo.com/v1/search?name=${encodeURIComponent(city)}&count=1&language=uk`;
-  const r = await fetch(url);
+  const r = await fetch8(url);
   const j = await r.json();
   if (!j.results || !j.results.length) throw new Error('Місто не знайдено');
   const p = j.results[0];
@@ -23,7 +31,7 @@ export async function getWeather(place) {
     `&hourly=temperature_2m,apparent_temperature,precipitation_probability,weather_code` +
     `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code` +
     `&wind_speed_unit=ms&timezone=auto&forecast_days=2`;
-  const r = await fetch(url);
+  const r = await fetch8(url);
   if (!r.ok) throw new Error('Погода недоступна');
   const j = await r.json();
   const hours = j.hourly.time.map((t, i) => ({
@@ -70,7 +78,7 @@ export function weatherSummary(w, place) {
 export async function tripForecast(place, from, to) {
   const url = `https://api.open-meteo.com/v1/forecast?latitude=${place.lat}&longitude=${place.lon}` +
     `&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&start_date=${from}&end_date=${to}`;
-  const r = await fetch(url);
+  const r = await fetch8(url);
   if (!r.ok) return null;
   const j = await r.json();
   if (!j.daily) return null;

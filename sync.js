@@ -1,6 +1,6 @@
 // Хмара: синхронізація телефона й ноутбука через Supabase (безкоштовний тариф).
 // Одна таблица records: (user_id, store, key) → data. Доступ лише до своїх рядків (RLS).
-import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.120.0';
 import { db, getDirty, setDirty, onLocalChange } from './db.js';
 
 // Публічні дані проєкту Supabase (не секрет: доступ захищено входом і правилами RLS)
@@ -16,6 +16,9 @@ const LAST_PULL = 'fitly_last_pull';
 const VER = 'fitly_ver';
 const getVer = () => { try { return JSON.parse(localStorage.getItem(VER) || '{}'); } catch { return {}; } };
 const setVer = (v) => localStorage.setItem(VER, JSON.stringify(v));
+// Поки Макс відповідає, хмара чекає — щоб на слабкому інтернеті не забирати швидкість у фото й відповіді
+let held = false;
+export function holdSync(on) { held = on; if (!on && again) { again = false; setTimeout(syncNow, 500); } }
 let busy = false, again = false, timer = null;
 let listeners = [];
 export const onSyncStatus = (fn) => listeners.push(fn);
@@ -68,7 +71,7 @@ async function markAllDirty() {
 // Відправити свої зміни і забрати чужі. Хто змінив пізніше — той і правий.
 export async function syncNow() {
   if (!cloudReady()) return;
-  if (busy) { again = true; return; }
+  if (busy || held) { again = true; return; }
   const user = await currentUser();
   if (!user) return;
   busy = true;
@@ -145,7 +148,7 @@ export async function syncNow() {
     emit({ state: 'error', message: friendly(e) });
   } finally {
     busy = false;
-    if (again) { again = false; setTimeout(syncNow, 500); }
+    if (again && !held) { again = false; setTimeout(syncNow, 500); }
   }
 }
 

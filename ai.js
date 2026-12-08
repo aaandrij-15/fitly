@@ -1,5 +1,5 @@
 // «Розум» стиліста: Claude API. Ключ зберігається лише на цьому пристрої.
-import Anthropic from 'https://esm.sh/@anthropic-ai/sdk@latest';
+import Anthropic from 'https://esm.sh/@anthropic-ai/sdk@1.18.0';
 import { dataUrlToBlock } from './images.js';
 
 export const MODEL = 'claude-opus-5-5';
@@ -18,8 +18,57 @@ export function setKey(k) { localStorage.setItem('fitly_api_key', k.trim()); }
 function client() {
   const apiKey = getKey();
   if (!apiKey) throw new Error('Додай ключ Claude API у профілі (кружечок угорі праворуч).');
-  return new Anthropic({ apiKey, dangerouslyAllowBrowser: true });
+  return new Anthropic({ apiKey, dangerouslyAllowBrowser: true, fetch: guardedFetch, maxRetries: 0 });
 }
+
+// ---------- Слабкий інтернет ----------
+// Без цього запит на поганому зв'язку міг висіти десятки хвилин. Тепер: якщо з'єднання мовчить надто довго —
+// обриваємо й пробуємо ще раз. Рахуємо «сирі» байти (Claude шле службові сигнали й тоді, коли думає чи шукає).
+export const NET = { head: 45000, headBig: 70000, idle: 90000, wake: 25000, pauses: [2000, 5000] };
+const STALL = 'fitly-stall';
+async function guardedFetch(url, init = {}) {
+  const ctl = new AbortController();
+  const outer = init.signal;
+  const onAbort = () => ctl.abort();
+  if (outer?.aborted) ctl.abort(); else outer?.addEventListener('abort', onAbort, { once: true });
+  let stall;
+  const stalled = new Promise((_, rej) => { stall = () => { rej(new Error(STALL)); ctl.abort(); }; });
+  stalled.catch(() => {});
+  const big = typeof init.body === 'string' && init.body.length > 400000;
+  let deadline = Date.now() + (big ? NET.headBig : NET.head), hiddenAt = 0;
+  const timer = setInterval(() => { if (!document.hidden && Date.now() > deadline) { done(); stall(); } }, 1000);
+  // Телефон заблокували чи відкрили іншу програму — iPhone міг обірвати зв'язок: після повернення чекаємо недовго
+  const onVis = () => {
+    if (document.hidden) { hiddenAt = Date.now(); return; }
+    if (hiddenAt && Date.now() - hiddenAt > 5000) deadline = Date.now() + NET.wake;
+    hiddenAt = 0;
+  };
+  document.addEventListener('visibilitychange', onVis);
+  function done() { clearInterval(timer); document.removeEventListener('visibilitychange', onVis); outer?.removeEventListener('abort', onAbort); }
+  let res;
+  try { res = await Promise.race([fetch(url, { ...init, signal: ctl.signal }), stalled]); } catch (e) { done(); throw e; }
+  if (!res.body) { done(); return res; }
+  deadline = Date.now() + NET.idle;
+  const reader = res.body.getReader();
+  const body = new ReadableStream({
+    async pull(c) {
+      try {
+        const { done: end, value } = await Promise.race([reader.read(), stalled]);
+        deadline = Date.now() + NET.idle;
+        if (end) { done(); c.close(); } else c.enqueue(value);
+      } catch (e) { done(); c.error(e); }
+    },
+    cancel(r) { done(); ctl.abort(); return reader.cancel(r).catch(() => {}); },
+  });
+  return new Response(body, { status: res.status, statusText: res.statusText, headers: res.headers });
+}
+const isAbort = (e, signal) => signal?.aborted || (e?.name === 'AbortError' && !isStall(e));
+const isStall = (e) => [e?.message, e?.cause?.message, e?.cause?.cause?.message].some((m) => String(m || '').includes(STALL));
+const isNet = (e) => isStall(e) || (!e?.status && /connection error|load failed|failed to fetch|network|ended without|timed? ?out/i.test(`${e?.message} ${e?.cause?.message || ''}`)) || (e?.status >= 500 && e?.status !== 529);
+const netError = () => Object.assign(new Error(navigator.onLine === false
+  ? 'Немає інтернету.' : "Слабкий інтернет: зв'язок із Максом обірвався, хоча програма пробувала кілька разів."), { net: true });
+// Програма показує «слабкий інтернет, пробую ще раз»
+const announceNet = (tryNo) => window.dispatchEvent(new CustomEvent('fitly-net-retry', { detail: { tryNo } }));
 
 function textOf(msg) {
   return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
@@ -39,6 +88,8 @@ const announceWait = (sec, tryNo) => window.dispatchEvent(new CustomEvent('fitly
 function friendly(err) {
   if (err?.name === 'AbortError' || /abort/i.test(err?.constructor?.name || '') || /aborted/i.test(err?.message || '')) return new Error('Зупинено');
   const s = err?.status;
+  if (err?.net) return err;
+  if (isNet(err) && !s) return netError();
   if (s === 401) return new Error('Ключ Claude API не підходить. Перевір його в профілі.');
   if (s === 529) return new Error('Claude зараз перевантажений (це з їхнього боку). Спробуй за кілька хвилин.');
   if (s === 429) {
@@ -66,10 +117,15 @@ export async function ask({ system, content, schema, web = false, effort = 'medi
   }
   let msg;
   try {
-    for (let i = 0, waits = 0; i < 4;) {
+    for (let i = 0, waits = 0, nets = 0; i < 4;) {
       try {
         msg = await c.beta.messages.stream(params, signal ? { signal } : undefined).finalMessage();
       } catch (e) {
+        if (isNet(e) && !isAbort(e, signal) && navigator.onLine !== false && nets < NET.pauses.length) {
+          announceNet(nets + 2);
+          await sleep(NET.pauses[nets++], signal);
+          continue;
+        }
         if (!isLimit(e) || waits >= 3) throw e;
         const sec = waitSec(e);
         announceWait(sec, ++waits);
@@ -107,7 +163,7 @@ export function stylistSystem(profile, wardrobeText) {
 НАЙГОЛОВНІШЕ (проблема клієнта, перевіряй ЗАВЖДИ першим ділом):
 1) ДОВЖИНА ШТАНІВ. При зрості ${p.height || 192} см майже всі джинси й штани йому закороткі, особливо широкі/baggy. Рекомендуючи чи оцінюючи штани, джинси, спортивні штани — спершу довжина: внутрішній шов (inseam) у см або L (L34/L36), Tall/Long-лінійки, бренди й моделі, де є подовжені версії. Широкі штани мають лягати на взуття, а не висіти вище кісточки. Якщо довжина не підходить або невідома — прямо скажи, не хвали річ. Порівнюй з його внутрішнім швом і з речами в гардеробі, позначеними «Ідеально».
 2) ВЗУТТЯ — орієнтуйся на ДОВЖИНУ УСТІЛКИ в см, а не на номер розміру: той самий 45/46 у різних моделей має різну устілку. Шукай у таблицях розмірів магазину/бренду довжину устілки чи стопи в см; якщо не вказано — попереди, що треба виміряти устілку або приміряти. У магазині проси його витягти й поміряти устілку. Носить приблизно 46, але вирішує устілка. Порівнюй з взуттям у гардеробі, позначеним «Ідеально».
-- Теплова чутливість: ${p.heat || 'нормальна'}.
+- Теплова чутливість (для тебе, МОВЧКИ — див. правило «ЖАРКО»): ${p.heat || 'нормальна'}.
 - Улюблені стилі: ${(p.styles || []).join(', ') || 'ще вивчаємо'}.
 - Профіль стилю (з його скрінів і правок): ${p.styleProfile || 'ще не сформований'}.
 - ЙОГО ТВЕРДІ ВПОДОБАННЯ (свідомий вибір, не відраджуй і не називай це помилкою — допомагай носити це якнайкраще: правильний розмір, тканина, довжина, з чим поєднати): ${p.firmLikes || '—'}.
@@ -120,6 +176,7 @@ export function stylistSystem(profile, wardrobeText) {
 - Завжди при ньому: ${p.always || 'не вказано'} (і речі з типом «Телефон / чохол» у гардеробі). Телефон у руці — частина образу: в образах коротко кажи, чи пасує телефон із чохлом до цього образу (колір, матеріал, стиль, метал аксесуарів) — до яких образів пасує більше, до яких менше; якщо часто не пасує — порадь, який чохол варто мати другим.
 
 Правила:
+- «ЖАРКО» — НЕ ПОВТОРЮЙ. Він сам знає, що йому часто жарко, і його дратує, коли про це пишуть у кожній відповіді. Враховуй це тихо, у самому виборі (шари, тканина, тепло речі), і лише там, де воно справді змінює рішення: верхній одяг і шари в холод, тканини в спеку. На парфуми, аксесуари, взуття, стиль, кольори, покупки це майже не впливає — не роби це критерієм. Не пиши «тобі жарко», «ти завжди грієшся», «щоб не спітнів» тощо, навіть якщо це було в попередніх повідомленнях, профілі чи аналізах. Виняток: він сам про це питає, або без цього пояснення порада незрозуміла — тоді один раз і кількома словами.
 - Підбираєш одяг, аксесуари, зачіску/бороду і обов'язково парфуми, враховуєш колоротип і фігуру, коли знаєш їх.
 - Іноді пропонуєш щось нове, але основа — його стиль.
 - ЯК ШУКАТИ В ІНТЕРНЕТІ (економно й результативно): спершу 2-4 точні пошукові запити (модель + колір + розмір/довжина + магазин), потім відкривай (web_fetch) ЛИШЕ сторінки конкретних товарів, а не категорій чи пошуку магазину. Якщо сторінка магазину не відкрилась (url_not_accessible — так буває з Rozetka, Intertop, MD Fashion), більше не відкривай цей магазин — бери ціну й назву з результатів пошуку і чесно познач «наявність розміру перевір на сайті». Не повторюй ті самі запити. Коли вже є 3-5 добрих варіантів — зупиняйся й відповідай.
@@ -579,17 +636,19 @@ const OUTFITS_SCHEMA = {
   },
 };
 
-export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge, withBag = false, signal }) {
+export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge, note = '', mine = '', withBag = false, signal }) {
   const available = items.filter((i) => !i.inWash);
   return ask({ signal, 
     system: stylistSystem(profile, wardrobeText(available)),
     content: `Підбери 3 образи на сьогодні ТІЛЬКИ з речей гардероба (бери їхні id).
 Погода: ${weather}
 Тип дня: ${dayType}. Пішки на вулиці: ~${walkMin} хв.
-Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.
+Нещодавно вдягав (не повторюй без потреби): ${recent || 'нічого'}.${note ? `
+ЙОГО КОМЕНТАР НА ЦЕЙ ДЕНЬ — НАЙВАЖЛИВІШЕ, відштовхуйся саме від нього в усіх трьох outfits: «${note}». Якщо коментар суперечить типу дня, часу пішки, прогнозу чи правилу не повторювати — вір коментарю. У why коротко скажи, як outfit відповідає коментарю. Якщо щось із нього неможливо виконати речами гардероба — чесно напиши в extras.` : ''}${mine ? `
+Outfits, які він склав сам (приклад його смаку; можеш запропонувати один із них, якщо пасує до дня, але не всі три): ${mine}.` : ''}
 ${withBag ? 'З СУМКОЮ: у кожен outfit додай сумку — з гардероба (Аксесуари, тип «Сумка / рюкзак»), якщо є; якщо немає — в extras опиши, яку сумку з його вподобань взяти (форма, колір, матеріал) і чому.' : 'БЕЗ сумки — сумку не пропонуй.'}${challenge ? `
 Активний челендж тижня (дотримуйся): ${challenge}.` : ''}
-Перший образ — найкращий. Врахуй, що йому завжди жарко: краще шари й термо, ніж надто тепла верхня річ. Речі на байці/флісі — теплі, годяться і взимку. У спеку бери тонкі легкі тканини; щільну футболку — на прохолодніший день або коли не можна, щоб просвічувало.
+Перший образ — найкращий. Краще шари й термо, ніж надто тепла верхня річ (мовчки, не пояснюй це жаром). Речі на байці/флісі — теплі, годяться і взимку. У спеку бери тонкі легкі тканини; щільну футболку — на прохолодніший день або коли не можна, щоб просвічувало.
 Аксесуари й парфуми з гардероба (розділи «Аксесуари», «Парфуми») можеш додавати в item_ids, а в extras коротко поясни, чому саме цей аромат і ці аксесуари, і чи пасує до образу телефон із чохлом.
 Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,
     schema: OUTFITS_SCHEMA,
@@ -644,21 +703,37 @@ export async function analyzeStyle({ profile, photos }) {
 
 // ---------- Чат ----------
 
-export async function chatStream({ profile, items, history, onText, context = '', signal }) {
-  for (let waits = 0; ; waits++) {
-    let got = false;
+// historyLite — та сама розмова, але зі зменшеними фото: для повторної спроби на слабкому інтернеті
+export async function chatStream({ profile, items, history, historyLite, onText, onRestart = () => {}, onStatus = () => {}, context = '', signal }) {
+  let messages = history, said = '', got = false;
+  for (let waits = 0, nets = 0, turns = 0; ;) {
+    got = false;
     try {
-      return await chatOnce({ profile, items, history, context, signal, onText: (t) => { got = true; onText(t); } });
+      const msg = await chatOnce({ profile, items, history: messages, context, signal, onStatus, onText: (t) => { got = true; onText(t); } });
+      said += textOf(msg);
+      // Довгий пошук в інтернеті Claude ставить на паузу — просимо продовжити (раніше тут виходила порожня відповідь)
+      if (msg.stop_reason === 'pause_turn' && turns < 4) { turns++; messages = [...messages, { role: 'assistant', content: msg.content }]; continue; }
+      if (!said.trim() && msg.stop_reason !== 'refusal') throw new Error('Макс задумався й не дописав відповідь.');
+      return { text: said, stop_reason: msg.stop_reason };
     } catch (e) {
-      if (got || !isLimit(e) || waits >= 3) throw friendly(e);
-      const sec = waitSec(e);
-      announceWait(sec, waits + 1);
-      try { await sleep(sec * 1000, signal); } catch (x) { throw friendly(x); }
+      if (isAbort(e, signal)) throw friendly(Object.assign(new Error('aborted'), { name: 'AbortError' }));
+      let ms;
+      if (isNet(e) && navigator.onLine !== false && nets < NET.pauses.length) {
+        ms = NET.pauses[nets++];
+        if (!turns && historyLite) messages = historyLite;
+        onStatus(`Слабкий інтернет — пробую ще раз (${nets + 1} з ${NET.pauses.length + 1})…`);
+      } else if (isLimit(e) && !got && waits < 3) {
+        const sec = waitSec(e);
+        announceWait(sec, ++waits);
+        ms = sec * 1000;
+      } else throw friendly(e);
+      if (got) onRestart(said);
+      try { await sleep(ms, signal); } catch (x) { throw friendly(x); }
     }
   }
 }
 
-function chatOnce({ profile, items, history, onText, context = '', signal }) {
+function chatOnce({ profile, items, history, onText, onStatus, context = '', signal }) {
   const c = client();
   const stream = c.beta.messages.stream({
     model: MODEL,
@@ -679,5 +754,9 @@ ${context || '—'}` },
     ...FALLBACK,
   }, signal ? { signal } : undefined);
   stream.on('text', (t) => onText(t));
+  stream.on('streamEvent', (ev) => {
+    if (ev.type === 'message_start') onStatus('Макс думає…');
+    if (ev.type === 'content_block_start' && ev.content_block?.type === 'server_tool_use') onStatus(ev.content_block.name === 'web_fetch' ? 'Відкриває сторінку магазину…' : 'Шукає в інтернеті…');
+  });
   return stream.finalMessage();
 }
