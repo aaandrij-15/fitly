@@ -819,13 +819,17 @@ function viewWardrobe() {
   const wash = items.filter((i) => i.inWash).length;
   const cats = ['Усе', ...ai.CATEGORIES.filter((c) => items.some((i) => i.category === c))];
   if (!cats.includes(state.filter)) state.filter = 'Усе';
-  const shown = state.filter === 'Усе' ? items : items.filter((i) => i.category === state.filter);
+  const perfView = state.filter === 'Парфуми';
+  let shown = state.filter === 'Усе' ? items : items.filter((i) => i.category === state.filter);
+  if (perfView) shown = shown.filter((i) => !!i.sample === (state.perfTab === 'samples'));
   m.innerHTML = `${header('', '')}
     <div class="between"><div><div class="h">Гардероб</div><div class="sub">${items.length} речей${wash ? ` · ${wash} у пранні` : ''}</div></div>
     <button class="btn pri sm" id="add">+ Додати</button></div>${wardSeg()}
     <div class="chips" id="cats">${cats.map((c) => `<button class="chip ${c === state.filter ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}${c !== 'Усе' ? ` ${items.filter((i) => i.category === c).length}` : ''}</button>`).join('')}</div>
+    ${perfView ? `<div class="seg" id="perfSeg" style="margin-bottom:8px"><button data-p="bottles" class="${state.perfTab !== 'samples' ? 'on' : ''}">Флакони · ${items.filter((i) => i.category === 'Парфуми' && !i.sample).length}</button><button data-p="samples" class="${state.perfTab === 'samples' ? 'on' : ''}">Пробники · ${sampleCount()}</button></div>
+      ${state.perfTab === 'samples' ? `<div class="btns" style="margin:0 0 8px"><button class="btn sm" id="addSmp">+ Додати пробник</button>${sampleCount() >= 2 ? '<button class="btn sm pri" id="cmpSmp">Який обрати?</button>' : ''}</div>${!shown.length ? '<div class="card empty" style="margin-top:0">Тут будуть пробники, які тестуєш. Став оцінку й записуй тести — Макс допоможе вибрати аромат на флакон.</div>' : ''}` : ''}` : ''}
     ${items.length ? `<div class="grid">${shown.map((it) => `<button class="g" data-id="${it.id}">
-        ${it.inWash ? '<span class="badge">прання</span>' : ''}${it.setId ? '<span class="badge set">комплект</span>' : ''}${it.loved ? '<span class="love-dot">♥</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
+        ${it.inWash ? '<span class="badge">прання</span>' : ''}${it.setId ? '<span class="badge set">комплект</span>' : ''}${it.sample ? `<span class="badge set">пробник${it.sampleRate ? ' ★' + it.sampleRate : ''}</span>` : ''}${it.loved ? '<span class="love-dot">♥</span>' : ''}<img src="${it.img || NOPHOTO}" alt="" loading="lazy">
         <div class="cap">${esc(it.name)}${it.wears ? ` · ${it.wears}×` : ''}</div></button>`).join('')}</div>`
       : `<div class="card empty">Тут будуть твої речі на білому фоні, розкладені по розділах.<br>
         <button class="btn pri" id="add2">Сфотографувати річ</button></div>`}
@@ -834,6 +838,9 @@ function viewWardrobe() {
     ${items.length >= 5 ? `<div class="card"><div class="between"><b>Ревізія всього гардероба</b><button class="btn sm" id="audit">Запитати Макса</button></div>
       <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>` : ''}`;
   bindWardSeg();
+  $('#perfSeg') && ($('#perfSeg').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) { state.perfTab = b.dataset.p; viewWardrobe(); } });
+  $('#addSmp') && ($('#addSmp').onclick = () => addSampleFlow());
+  $('#cmpSmp') && ($('#cmpSmp').onclick = () => compareSamples());
   $('#add').onclick = () => addItemFlow();
   $('#add2') && ($('#add2').onclick = () => addItemFlow());
   $('#careAn') && ($('#careAn').onclick = () => careSheet());
@@ -933,6 +940,7 @@ function itemFormInner(d) {
     <label class="f">Розділ</label><select id="f_cat">${ai.CATEGORIES.map((c) => `<option ${c === d.category ? 'selected' : ''}>${c}</option>`).join('')}</select>`;
   const shop = (sizeLabel) => `<div class="row">${field('Бренд', inp('f_brand', d.brand))}${field(sizeLabel, inp('f_size', d.size))}${field('Ціна', inp('f_price', d.price))}</div>`;
   if (k === 'perf') return `${head}
+    <label class="f" style="display:flex;gap:8px;align-items:center"><input type="checkbox" id="f_sample" style="width:auto" ${d.sample ? 'checked' : ''}> Це пробник (тестую, щоб вибрати флакон)</label>
     <label class="f">Ноти аромату</label>${inp('f_mat', d.material, 'бергамот, кедр, ваніль')}
     <div class="row">${field('Характер', inp('f_style', d.style, 'свіжий, деревний…'))}${field('Коли', `<select id="f_time">${opt(PERF_TIME, d.perfTime, PERF_TIME[0])}</select>`)}</div>
     ${seasonChips(d, 'Сезон, коли найкраще звучить')}
@@ -988,6 +996,7 @@ function readForm(el, d) {
     f_insole: 'insole', f_inseam: 'inseam', f_fitres: 'fitResult', f_usenote: 'useNote', f_shortlen: 'shortLen', f_care: 'careType', f_carewhen: 'careWhen' };
   for (const [id, key] of Object.entries(map)) { const x = v(id); if (x !== undefined) out[key] = x; }
   const w = v('f_warm'); if (w !== undefined) out.warmth = +w;
+  const smp = $('#f_sample', el); if (smp) out.sample = smp.checked; else if (out.category !== 'Парфуми') out.sample = false;
   if (el.querySelector('[data-sty]')) { out.styles = [...el.querySelectorAll('[data-sty].on')].map((b) => b.dataset.sty); out.style = out.styles.join(', '); }
   if (el.querySelector('[data-ustag]')) out.useTags = [...el.querySelectorAll('[data-ustag].on')].map((b) => b.dataset.ustag);
   if (kindOf(out.category) !== 'clothes') { if (kindOf(out.category) !== 'shoes') out.insulation = ''; out.density = ''; out.length = ''; }
@@ -1103,7 +1112,7 @@ function itemSheet(it) {
       <button class="btn sm" id="morph">+ Ще фото</button>
       <button class="btn sm" id="sitePh">${it.url ? 'Фото з сайту' : 'Фото з інтернету'}</button></div>
     ${it.labels?.length ? `<div class="sub" style="margin-top:8px">Бірка:</div><div class="thumbs">${it.labels.map((p) => `<img src="${esc(p)}" alt="" data-big="1">`).join('')}</div>` : ''}
-    <div class="h" style="font-size:19px">${esc(it.name)}</div>
+    <div class="h" style="font-size:19px">${esc(it.name)}${it.sample ? ' <span class="sub" style="font-size:14px">· пробник</span>' : ''}</div>
     ${it.url ? `<a class="sub" href="${esc(it.url)}" target="_blank" rel="noopener" style="display:block;margin-top:4px">Відкрити на сайті →</a>` : ''}
     <div class="sub">${esc(it.category)}${it.accType ? ' · ' + esc(it.accType) : ''} · ${kindOf(it.category) === 'perf' ? 'використовував' : 'вдягав'} ${it.wears || 0}×${it.lastWorn ? ` · востаннє ${esc(it.lastWorn)}` : ''}</div>
     ${kindOf(it.category) !== 'care' ? `<div class="tagrow">${[...(it.useTags || []), it.useNote].filter(Boolean).map((t) => `<span class="tagpill">${esc(t)}</span>`).join('')}
@@ -1119,6 +1128,7 @@ function itemSheet(it) {
     ${kindOf(it.category) === 'care' ? '<button class="btn full" style="margin-top:8px" id="careOne">Чи потрібен мені цей засіб? — аналіз Макса</button>' : `<div class="btns"><button class="btn" id="wash">${it.inWash ? 'Вже чиста' : 'У пранні'}</button><button class="btn" id="looks">Outfits з нею</button></div>`}
     ${kindOf(it.category) === 'clothes' ? `<button class="btn pri full" style="margin-top:8px" id="tryMe">Приміряти на мені</button>` : ''}
     ${(it.tryons || []).length ? `<div class="sub" style="margin-top:8px">Примірки:</div><div class="thumbs">${it.tryons.map((p) => `<img src="${p}" alt="" data-big="1">`).join('')}</div>` : ''}
+    ${it.sample ? sampleBlock(it) : ''}
     ${setBlock(it)}
     <details style="margin-top:14px" id="editDet"><summary class="sub">Редагувати</summary>${itemForm(it)}
       <div class="btns"><button class="btn danger" id="del">Видалити</button><button class="btn pri" id="save">Зберегти</button></div></details>`);
@@ -1178,6 +1188,7 @@ function itemSheet(it) {
   $('#tagsBtn', s.el) && ($('#tagsBtn', s.el).onclick = () => { const d = $('#editDet', s.el); d.open = true; setTimeout(() => d.querySelector('[data-ustag]')?.closest('.chips')?.previousElementSibling?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 50); });
   $('#careOne', s.el) && ($('#careOne', s.el).onclick = () => { s.close(); careSheet(); });
   $('#wash', s.el) && ($('#wash', s.el).onclick = async () => { it.inWash = !it.inWash; await saveItem(it); s.close(); render(); });
+  if (it.sample) bindSampleBlock(it, s);
   $('#howStore', s.el).onclick = () => storageSheet(itemById(it.id));
   $('#chkStore', s.el).onclick = () => checkStorageFlow(itemById(it.id));
   s.el.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => { s.close(); itemSheet(itemById(b.dataset.open)); }));
@@ -1240,11 +1251,91 @@ async function leaveSet(it) {
   if (mates.length === 1) await saveItem({ ...mates[0], setId: '' });
 }
 
+// ---------- Пробники парфумів ----------
+const sampleCount = () => state.items.filter((x) => x.sample).length;
+function addSampleFlow() {
+  const s = sheet(`<div class="h" style="margin-top:0">Додати пробник</div>
+    <div class="sub">Сфотографуй пробники так, щоб було видно назву на наліпці, — можна кілька одразу. Або просто впиши назву.</div>
+    <button class="btn pri full" style="margin-top:12px" id="smPh">Сфотографувати пробники</button>
+    <label class="f" for="smName">Або назва аромату</label>
+    <div class="row"><input id="smName" placeholder="Напр.: Dior Sauvage EDP" style="flex:1"><button class="btn" id="smAdd">Додати</button></div>
+    <div id="smSt"></div>`);
+  $('#smPh', s.el).onclick = async () => {
+    const files = await pickFiles({ multiple: true });
+    if (!files.length) return;
+    s.close();
+    for (const f of files) await addFromPhoto(f, { category: 'Парфуми', sample: true });
+  };
+  $('#smAdd', s.el).onclick = async () => {
+    const name = $('#smName', s.el).value.trim();
+    if (!name) return toast('Впиши назву аромату');
+    $('#smSt', s.el).innerHTML = loading('Макс згадує ноти цього аромату…');
+    let d = {};
+    try { d = await ai.perfumeByName(name); } catch (e) { toast('Ноти не підтягнулись — додаю лише назву'); }
+    const item = { color: '', seasons: [], warmth: 3, ...d, name: d.name || name, category: 'Парфуми', sample: true, id: uid(), img: '', added: Date.now(), wears: 0, inWash: false };
+    await saveItem(item);
+    $('#smName', s.el).value = '';
+    $('#smSt', s.el).innerHTML = `<div class="sub" style="margin-top:8px">✓ Додано: ${esc(item.name)}. Можеш вписати наступний.</div>`;
+    if (state.tab === 'wardrobe') viewWardrobe();
+  };
+}
+const SAMPLE_TAGS = ['Подобається мені', 'Компліменти', 'Пасує до outfit', 'Набрид', 'Занадто солодкий', 'Занадто різкий', 'Болить голова'];
+const HOURS = ['до 2 год', '2–4 год', '4–6 год', '6–8 год', '8+ год'];
+function sampleBlock(it) {
+  const tests = it.tests || [];
+  return `<div class="card"><b>Тест пробника</b>
+    <div class="sub" style="margin-top:4px">Моя оцінка:</div>
+    <div class="stars" id="smStars">${[1, 2, 3, 4, 5].map((n) => `<button data-star="${n}" class="${n <= (it.sampleRate || 0) ? 'on' : ''}" aria-label="${n} з 5">★</button>`).join('')}</div>
+    ${tests.length ? `<div class="sub" style="margin-top:8px">Тести (${tests.length}):</div>${tests.map((t) => `<div class="line"><span>${esc(t.date.slice(5).split('-').reverse().join('.'))}</span><b>${esc([t.hours && `тримався ${t.hours}`, ...(t.tags || []), t.note].filter(Boolean).join(' · '))}</b></div>`).join('')}` : '<div class="sub" style="margin-top:8px">Побризкайся й запиши, як він тримався і що відчував, — Макс порівняє пробники.</div>'}
+    <button class="btn pri full" style="margin-top:10px" id="smTest">+ Записати тест сьогодні</button>
+    <div class="btns"><button class="btn sm" id="smBuy">Купив флакон</button><button class="btn sm" id="smCmp">Порівняти пробники</button></div></div>`;
+}
+function bindSampleBlock(it, s) {
+  const el = s.el;
+  el.querySelectorAll('[data-star]').forEach((b) => (b.onclick = async () => {
+    it.sampleRate = +b.dataset.star;
+    el.querySelectorAll('[data-star]').forEach((x) => x.classList.toggle('on', +x.dataset.star <= it.sampleRate));
+    await saveItem(it);
+  }));
+  $('#smTest', el).onclick = () => {
+    const t = sheet(`<div class="h" style="margin-top:0">Тест: ${esc(it.name)}</div>
+      <label class="f">Скільки тримався на шкірі</label><div class="chips" id="tH" style="flex-wrap:wrap">${HOURS.map((h) => `<button class="chip" data-h="${h}">${h}</button>`).join('')}</div>
+      <label class="f">Що помітив (можна кілька)</label><div class="chips" id="tT" style="flex-wrap:wrap">${SAMPLE_TAGS.map((x) => `<button class="chip" data-t="${x}">${x}</button>`).join('')}</div>
+      <label class="f" for="tN">Нотатка (необов'язково)</label><input id="tN" placeholder="Напр.: на морозі майже не чути">
+      <button class="btn pri full" style="margin-top:12px" id="tOk">Зберегти тест</button>`);
+    let hours = '';
+    $('#tH', t.el).onclick = (e) => { const b = e.target.closest('[data-h]'); if (!b) return; hours = hours === b.dataset.h ? '' : b.dataset.h; t.el.querySelectorAll('[data-h]').forEach((x) => x.classList.toggle('on', x.dataset.h === hours)); };
+    $('#tT', t.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b) b.classList.toggle('on'); };
+    $('#tOk', t.el).onclick = async () => {
+      const test = { date: today(), hours, tags: [...t.el.querySelectorAll('[data-t].on')].map((b) => b.dataset.t), note: $('#tN', t.el).value.trim() };
+      const cur = itemById(it.id);
+      await saveItem({ ...cur, tests: [test, ...(cur.tests || [])].slice(0, 20), wears: (cur.wears || 0) + 1, lastWorn: today() });
+      t.close(); s.close(); itemSheet(itemById(it.id));
+      toast('Тест записано');
+    };
+  };
+  $('#smBuy', el).onclick = async () => {
+    if (!confirm(`Купив повний флакон «${it.name}»? Він переїде з пробників у флакони.`)) return;
+    await saveItem({ ...itemById(it.id), sample: false });
+    s.close(); render(); toast('Тепер це твій флакон');
+  };
+  $('#smCmp', el).onclick = () => { s.close(); compareSamples(); };
+}
+function compareSamples() {
+  const list = state.items.filter((x) => x.sample);
+  if (list.length < 2) return toast('Додай хоча б два пробники');
+  const own = state.items.filter((x) => x.category === 'Парфуми' && !x.sample).map((x) => x.name);
+  openChatWith(`Допоможи вибрати, який аромат купити повним флаконом. Мої пробники: ${list.map((x) => `«${x.name}» (id ${x.id}; оцінка ${x.sampleRate ? x.sampleRate + '/5' : 'не ставив'}; тестів ${(x.tests || []).length})`).join(', ')}. Флакони, які вже маю: ${own.join(', ') || 'немає'}.
+Порівняй їх за моїми оцінками й тестами (стійкість, компліменти, чи подобається мені), за тим, як пасують до мого стилю, сезону й того, що вже маю. Назви переможця й запасний варіант, коротко чому. Для переможця дай орієнтовну ціну флакона (50 і 100 мл) в українських магазинах із посиланням. Якщо якийсь пробник ще мало тестував — скажи, що варто перевірити ще раз і як (на шкірі, а не на папірці, носити цілий день).`);
+}
+
 async function addItemFlow() {
   const s = sheet(`<div class="h" style="margin-top:0">Додати річ</div>
     <div class="sub">Сфотографуй річ на будь-якому фоні — фон я виріжу сам.</div>
     <div class="btns" style="flex-direction:column"><button class="btn pri full" id="ph">Сфотографувати / вибрати фото</button>
-    <button class="btn full" id="ln">Додати за посиланням із сайту</button></div>`);
+    <button class="btn full" id="ln">Додати за посиланням із сайту</button>
+    <button class="btn full" id="smp">Пробник парфуму</button></div>`);
+  $('#smp', s.el).onclick = () => { s.close(); addSampleFlow(); };
   $('#ph', s.el).onclick = async () => {
     const files = await pickFiles({ multiple: true });
     if (!files.length) return;
@@ -1268,7 +1359,7 @@ async function addFromPhoto(file, extra = {}, labels = []) {
   st.innerHTML = `<img class="preview" src="${img}" alt="">${loading('Макс розпізнає річ…')}`;
   let d = { name: '', category: 'Інше', color: '', material: '', seasons: [], insulation: INSULATION[0], density: DENSITY[1], fit: 'звичайна', style: '', warmth: 3, storage: '', care: '', ...extra };
   let err = '';
-  try { d = { ...d, ...(await ai.recognizeItem(img)), ...extra }; } catch (e) { err = errBox(e); }
+  try { d = { ...d, ...(await ai.recognizeItem(img, extra.sample ? 'Це ПРОБНИК парфуму (маленький флакон чи віал): прочитай назву аромату з етикетки чи наліпки, розділ «Парфуми». Якщо назви не видно — name = «Пробник» і не вигадуй ноти.' : '')), ...extra }; } catch (e) { err = errBox(e); }
   st.innerHTML = `<img class="preview" src="${img}" alt="">${err}
     <div class="card"><b>Бірка</b> <span class="sub">(необов'язково)</span>
       <div class="sub" style="margin-top:4px">Сфотографуй бірку чи етикетку — при додаванні Макс прочитає розмір і склад та знайде цю річ в інтернеті.</div>
@@ -1315,7 +1406,7 @@ async function addFromPhoto(file, extra = {}, labels = []) {
         }
       }
       await saveItem(item);
-      s.close(); toast('Додано в гардероб'); render(); resolve();
+      s.close(); toast(item.sample ? 'Пробник додано — Гардероб → Парфуми → Пробники' : 'Додано в гардероб'); render(); resolve();
     };
   });
 }
