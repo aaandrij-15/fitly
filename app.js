@@ -35,7 +35,14 @@ function sheet(html, onClose) {
   bg.className = 'sheet-bg';
   bg.innerHTML = `<div class="sheet"><div class="grab"></div><button class="x" aria-label="Закрити">✕</button>${html}</div>`;
   const sh = bg.firstElementChild;
-  const close = () => { if (!bg.isConnected) return; bg.remove(); onClose && onClose(); };
+  // Плавно ховаємо вниз і лише тоді прибираємо
+  const close = () => {
+    if (!bg.isConnected || bg.classList.contains('closing')) return;
+    bg.classList.add('closing');
+    if (sh.style.transform) bg.classList.add('dragged'); // тягнув пальцем — доїжджає вниз із того місця
+    setTimeout(() => bg.remove(), 230);
+    onClose && onClose();
+  };
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
   sh.querySelector('.x').onclick = close;
   // Закриття свайпом вниз (коли вікно прокручене до самого верху)
@@ -314,9 +321,42 @@ function renderChosen(box, chosen, off, forDate) {
 }
 
 function editChosen(chosen, off) {
-  let ids = [...chosen.ids];
-  const s = sheet(`<div class="h" style="margin-top:0">Змінити outfit</div><div class="sub">Прибери, заміни або додай речі з гардероба</div><div id="ed"></div>
-    <div class="btns"><button class="btn" id="edAdd">+ Додати річ</button><button class="btn pri" id="edSave">Зберегти</button></div>`);
+  tweakOutfit({ ids: chosen.ids, title: chosen.title, off, dayType: chosen.dayType, actions: [{ label: 'Зберегти', pri: true, fn: async (ids) => {
+    if (!chosen.planned) {
+      for (const id of chosen.ids) if (!ids.includes(id)) { const it = itemById(id); if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) }); }
+      for (const id of ids) if (!chosen.ids.includes(id)) { const it = itemById(id); if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() }); }
+    }
+    await db.put('diary', { ...chosen, ids, title: chosen.ids.join() === ids.join() ? chosen.title : chosen.title ? chosen.title.replace(/ \(змінено\)$/, '') + ' (змінено)' : 'Мій outfit' });
+    toast('Outfit оновлено — Макс бачить зміни'); renderOutfits();
+  } }] });
+}
+
+// Змінити outfit (напр. джинси іншого кольору) і одразу спитати Макса, чи стало краще
+function tweakOutfit({ ids: start, title, off, dayType, note = '', actions }) {
+  const orig = [...start];
+  let ids = [...start], res = null, resFor = '', run = null;
+  const s = sheet(`<div class="h" style="margin-top:0">Змінити outfit</div><div class="sub">Заміни річ (напр. джинси іншого кольору), прибери чи додай — і Макс скаже, чи варто так робити</div><div id="ed"></div>
+    <button class="btn sm" id="edAdd" style="margin-top:10px">+ Додати річ</button>
+    <label class="f" for="edQ">Питання Максу (необов'язково)</label><input id="edQ" placeholder="Напр.: чи пасує до білих кросівок?">
+    <button class="btn full" style="margin-top:10px" id="edAsk">Спитати Макса: так гарно?</button>
+    <div id="edRes"></div>
+    <div class="btns">${actions.map((a, k) => `<button class="btn${a.pri ? ' pri' : ''}" data-act="${k}">${esc(a.label)}</button>`).join('')}</div>`);
+  const w = state.weather && (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place));
+  const showRes = () => {
+    const box = $('#edRes', s.el);
+    if (!res) return (box.innerHTML = '');
+    const stale = resFor !== ids.join();
+    const cls = { 'Краще': 'ok', 'Теж добре': 'ok', 'Гірше': 'wr', 'Не варто': 'bd' }[res.verdict] || '';
+    const fixOk = res.fix_ids.map(itemById).filter(Boolean);
+    box.innerHTML = `<div class="card" style="margin-top:10px${stale ? ';opacity:.5' : ''}">
+      <div class="row" style="gap:10px;align-items:center"><div class="ava" style="width:36px;height:36px;flex:none"><img src="${maxFace()}" alt="Макс"></div>
+      <div><div class="verdict ${cls}">${esc(res.verdict)}</div><div class="sub">${orig.join() === resFor ? `${esc(res.score)}/10` : `було ${esc(res.before)}/10 → стало ${esc(res.score)}/10`}</div></div></div>
+      <div style="margin-top:8px">${esc(res.text)}</div>
+      ${res.fix ? `<div class="sub" style="margin-top:6px"><b>Порада:</b> ${esc(res.fix)}</div>` : ''}
+      ${fixOk.length && res.fix_ids.join() !== resFor ? `<div class="outfit">${fixOk.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div><button class="btn sm full" style="margin-top:6px" id="edFix">Зробити, як радить Макс</button>` : ''}
+      ${stale ? '<div class="sub" style="margin-top:6px">Ти вже змінив outfit — спитай Макса ще раз</div>' : ''}</div>`;
+    $('#edFix', box) && ($('#edFix', box).onclick = () => { ids = res.fix_ids.filter((x) => itemById(x)); draw(); });
+  };
   const draw = () => {
     $('#ed', s.el).innerHTML = ids.map(itemById).filter(Boolean).map((it) => `<div class="row" style="padding:8px 0;border-bottom:1px solid var(--line);gap:10px">
       <img src="${it.img || NOPHOTO}" alt="" style="width:52px;height:52px;object-fit:contain;background:#fff;border-radius:10px;flex:none">
@@ -325,18 +365,38 @@ function editChosen(chosen, off) {
       || '<div class="sub" style="padding:12px 0">Outfit порожній — додай речі</div>';
     s.el.querySelectorAll('[data-rm]').forEach((b) => (b.onclick = () => { ids = ids.filter((x) => x !== b.dataset.rm); draw(); }));
     s.el.querySelectorAll('[data-swap]').forEach((b) => (b.onclick = () => pickItem(itemById(b.dataset.swap).category, ids, (nid) => { ids = ids.map((x) => (x === b.dataset.swap ? nid : x)); draw(); })));
+    showRes();
   };
   draw();
   $('#edAdd', s.el).onclick = () => pickItem(null, ids, (nid) => { ids.push(nid); draw(); });
-  $('#edSave', s.el).onclick = async () => {
+  $('#edAsk', s.el).onclick = async () => {
     if (!ids.length) return toast('Додай хоча б одну річ');
-    if (!chosen.planned) {
-      for (const id of chosen.ids) if (!ids.includes(id)) { const it = itemById(id); if (it) await saveItem({ ...it, wears: Math.max(0, (it.wears || 1) - 1) }); }
-      for (const id of ids) if (!chosen.ids.includes(id)) { const it = itemById(id); if (it) await saveItem({ ...it, wears: (it.wears || 0) + 1, lastWorn: today() }); }
+    const q = $('#edQ', s.el).value.trim();
+    const btn = $('#edAsk', s.el);
+    if (run) return run.abort();
+    run = new AbortController();
+    btn.textContent = 'Макс дивиться… (натисни, щоб зупинити)';
+    const want = ids.join();
+    try {
+      res = await ai.checkOutfitEdit({ profile: state.profile, items: state.items, before: orig, after: [...ids], title, weather: w, dayType, note, question: q, signal: run.signal });
+      res.fix_ids = (res.fix_ids || []).filter((x) => itemById(x));
+      resFor = want;
+      if (!document.body.contains(s.el)) return;
+      showRes();
+      $('#edRes', s.el).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (e) {
+      if (document.body.contains(s.el) && e.message !== 'Зупинено') $('#edRes', s.el).innerHTML = `<div class="card" style="margin-top:10px">${errBox(e)}</div>`;
+    } finally {
+      run = null;
+      btn.textContent = 'Спитати Макса: так гарно?';
     }
-    await db.put('diary', { ...chosen, ids, title: chosen.title ? chosen.title.replace(/ \(змінено\)$/, '') + ' (змінено)' : 'Мій outfit' });
-    s.close(); toast('Outfit оновлено — Макс бачить зміни'); renderOutfits();
   };
+  s.el.querySelectorAll('[data-act]').forEach((b) => (b.onclick = async () => {
+    if (!ids.length) return toast('Додай хоча б одну річ');
+    run?.abort();
+    s.close();
+    await actions[+b.dataset.act].fn([...ids]);
+  }));
 }
 
 // Записати outfit у щоденник. На завтра — лише план (носіння порахуємо, коли день настане); на сьогодні — одразу рахуємо
@@ -369,7 +429,7 @@ function pickItem(category, exclude, onPick) {
 let outfitKeys = null;
 const fromMorning = new URLSearchParams(location.search).get('morning') === '1';
 document.addEventListener('keydown', (e) => {
-  if (state.tab !== 'today' || !outfitKeys || document.querySelector('.sheet-bg')) return;
+  if (state.tab !== 'today' || !outfitKeys || document.querySelector('.sheet-bg:not(.closing)')) return;
   if (/INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName || '')) return;
   if (e.key === 'ArrowRight') outfitKeys(1);
   if (e.key === 'ArrowLeft') outfitKeys(-1);
@@ -460,6 +520,7 @@ async function renderOutfits(force = false) {
         <button class="btn sm" id="nextO" aria-label="Наступний" style="padding:4px 12px">›</button></div>
       <div class="btns"><button class="btn" id="next">Інший</button><button class="btn pri" id="wear">${sameAsWorn ? (off ? '✓ Обрано на завтра' : '✓ Вдягнуто сьогодні') : worn ? 'Поміняти на цей' : (off ? 'Обираю на завтра' : 'Вдягаю')}</button></div>
       ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">${off ? 'На завтра обрано' : 'Сьогодні в щоденнику'}: «${esc(worn.title || 'інший outfit')}»</div>` : ''}
+      <button class="btn sm full" style="margin-top:8px" id="tweak">✎ Змінити річ і спитати Макса</button>
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Змінити коментар / підібрати заново</button>${saveMineBtn()}
     </div>
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
@@ -484,6 +545,21 @@ async function renderOutfits(force = false) {
   if (autoLook) localStorage.setItem('fitly_auto_look', today());
   showLook(`look_${key}_${i}`, imgs, autoLook);
   $('#regen').onclick = () => renderOutfits(true);
+  $('#tweak').onclick = () => tweakOutfit({ ids: imgs.map((x) => x.id), title: o?.title, off, dayType: state.dayType, note: data.note || '', actions: [
+    { label: '♡ У «Мої outfits»', fn: async (ids) => {
+      const list = await myOutfits();
+      if (list.some((m) => [...m.ids].sort().join() === [...ids].sort().join())) return toast('Такий уже є в «Моїх outfits»');
+      await kv.set('myOutfits', [{ id: uid(), date: today(), title: (o?.title || 'Outfit') + (ids.join() === imgs.map((x) => x.id).join() ? '' : ' (мій варіант)'), ids, byMax: true }, ...list]);
+      toast('Збережено: Гардероб → Мої outfits');
+    } },
+    { label: off ? 'Обираю на завтра' : 'Вдягаю цей', pri: true, fn: async (ids) => {
+      const t = o?.title ? o.title + (ids.join() === imgs.map((x) => x.id).join() ? '' : ' (змінено)') : 'Мій outfit';
+      await wearOutfit(ids, t, off, state.dayType);
+      toast(off ? 'Outfit на завтра обрано — Макс його бачить' : 'Записав у щоденник. Гарного дня!');
+      state.showSugg = false;
+      renderOutfits();
+    } },
+  ] });
   $('#backChosen') && ($('#backChosen').onclick = () => { state.showSugg = false; renderOutfits(); });
   $('#wear').onclick = async () => {
     if (sameAsWorn) return toast(off ? 'Цей outfit уже обрано на завтра' : 'Цей outfit уже записаний на сьогодні');
@@ -2903,7 +2979,7 @@ cloud.onSyncStatus(async (st) => {
     if (chatBusy) return; // не перебиваємо відповідь Макса
     customMax = (await kv.get('maxAvatar')) || null;
     // Відкрите вікно могло показувати старі дані — закриваємо, щоб випадково не перезаписати новіші
-    const hadSheet = !!document.querySelector('.sheet-bg');
+    const hadSheet = !!document.querySelector('.sheet-bg:not(.closing)');
     document.querySelectorAll('.sheet-bg').forEach((x) => x.remove());
     render();
     if (hadSheet) toast('Дані з хмари завантажено');

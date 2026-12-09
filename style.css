@@ -65,6 +65,17 @@ label.f{display:block;font-size:12.5px;color:var(--muted);margin:12px 0 5px}
 svg.i{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 .sheet-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);z-index:20;display:flex;align-items:flex-end;justify-content:center}
 .sheet{background:var(--bg);width:100%;max-width:560px;max-height:92vh;overflow:auto;border-radius:24px 24px 0 0;padding:18px 16px calc(24px + var(--safe-b))}
+/* Вікна виїжджають знизу плавно, але швидко */
+.sheet-bg{animation:bgIn .25s ease-out both}
+.sheet{animation:shUp .34s cubic-bezier(.22,1,.36,1) both;will-change:transform}
+.sheet-bg.closing{animation:bgOut .22s ease-in both;pointer-events:none}
+.sheet-bg.closing .sheet{animation:shDown .22s cubic-bezier(.4,0,1,1) both}
+.sheet-bg.closing.dragged .sheet{animation:none;transition:transform .2s ease-in;transform:translateY(100%)!important}
+@keyframes bgIn{from{background:rgba(0,0,0,0)}}
+@keyframes bgOut{to{background:rgba(0,0,0,0)}}
+@keyframes shUp{from{transform:translateY(100%)}}
+@keyframes shDown{to{transform:translateY(100%)}}
+@media (prefers-reduced-motion:reduce){.sheet,.sheet-bg,.sheet-bg.closing,.sheet-bg.closing .sheet{animation-duration:.01s}}
 .sheet .grab{width:40px;height:5px;border-radius:3px;background:var(--line);margin:-6px auto 12px}
 .preview{width:100%;aspect-ratio:1;object-fit:contain;background:#fff;border-radius:18px;border:1px solid var(--line)}
 .score{display:flex;align-items:center;gap:14px}

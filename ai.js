@@ -667,6 +667,37 @@ ${withBag ? 'З СУМКОЮ: у кожен outfit додай сумку — з 
   });
 }
 
+// ---------- Він змінив outfit (напр. інші джинси) — чи стало краще ----------
+
+const TWEAK_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['verdict', 'score', 'before', 'text', 'fix', 'fix_ids'],
+  properties: {
+    verdict: { type: 'string', enum: ['Краще', 'Теж добре', 'Гірше', 'Не варто'] },
+    score: { type: 'integer', description: 'Оцінка зміненого outfit, 1-10' },
+    before: { type: 'integer', description: 'Оцінка початкового outfit, 1-10' },
+    text: { type: 'string', description: '2-3 короткі речення простими словами: чи гарно так, що саме пасує або ні (колір, фасон, стиль, погода) і чому. Прямо відповідь на його питання, якщо воно є' },
+    fix: { type: 'string', description: 'Якщо можна краще — одне речення, що поміняти (назвою речі з гардероба). Порожньо, якщо все добре' },
+    fix_ids: { type: 'array', items: { type: 'string' }, description: 'Повний покращений outfit (усі id), якщо радиш зміну; порожній масив, якщо змін не треба' },
+  },
+};
+
+export async function checkOutfitEdit({ profile, items, before, after, title, weather, dayType, note = '', question = '', signal }) {
+  const names = (ids) => ids.map((id) => { const it = items.find((x) => x.id === id); return it ? `${it.name} (id ${it.id})` : ''; }).filter(Boolean).join(', ');
+  const same = before.join() === after.join();
+  return ask({ signal, effort: 'low', maxTokens: 5000,
+    system: stylistSystem(profile, wardrobeText(items)),
+    content: `${same ? 'Глянь цей outfit' : 'Ти склав мені outfit, а я хочу його трохи змінити'}${title ? ` («${title}»)` : ''}.
+${same ? `Outfit: ${names(after)}.` : `Було: ${names(before)}.
+Стало: ${names(after)}.`}
+Погода: ${String(weather || 'невідома').replace(/\.+$/, '')}. Тип дня: ${dayType || 'звичайний'}.${note ? ` Мій план на день: «${note}».` : ''}${question ? `
+МОЄ ПИТАННЯ: «${question}» — відповідай саме на нього.` : ''}
+Скажи чесно, як стиліст: ${same ? 'чи гарно так' : 'чи варто так робити, стало краще чи гірше, чи буде красиво'}. Оціни обидва варіанти за 10-бальною шкалою. Якщо можна зробити краще (інша річ з мого гардероба) — порадь у fix і дай повний покращений outfit у fix_ids (лише id з гардероба, не в пранні). Про погоду згадуй, лише якщо це реально вирішує. В інтернеті не шукай.`,
+    schema: TWEAK_SCHEMA,
+  });
+}
+
 // ---------- «Я в магазині»: швидке рішення без пошуку в інтернеті, 1-3 речі (кілька — порівняння) ----------
 
 const QUICK_SCHEMA = {
