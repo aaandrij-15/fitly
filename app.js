@@ -1,4 +1,4 @@
-import { db, kv } from './db.js';
+import { updateChat, CHAT_CLEARED, db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary, weatherTomorrow, tripForecast } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
 import { tryOn, tryOnLower, getHfToken, setHfToken } from './tryon.js';
@@ -2678,14 +2678,21 @@ async function saveChallengeFromChat() {
 // ---------- СТИЛІСТ (чат) ----------
 let chatBusy = false;
 let chatSend = null;
+// Додати повідомлення до того, що ЗАРАЗ у сховищі (а не переписати всю розмову копією з пам'яті)
+let chatRev = 0;
+const pushChat = async (m) => { const r = await updateChat((cur) => [...cur, { id: uid(), at: Date.now(), ...m }]); chatRev++; return r; };
+const CHAT_BAK = 'hero_chat_bak'; // попередня розмова — щоб «Нова розмова» можна було скасувати
 async function viewChat() {
   const m = main();
-  const msgs = (await kv.get('chat')) || [];
+  let msgs, rev;
+  do { rev = chatRev; msgs = (await kv.get('chat')) || []; } while (rev !== chatRev);
+  const bak = msgs.length ? null : await kv.get(CHAT_BAK);
+  if (state.tab !== 'chat' || main() !== m) return;
   m.innerHTML = `<div class="between chat-top"><div class="row"><div class="ava" style="width:42px;height:42px"><img src="${maxFace()}" alt="Макс"></div>
       <div><b>Макс</b><div class="sub" style="font-size:12px">твій стиліст</div></div></div>
       <button class="btn sm" id="clear">Нова розмова</button></div>
     <div class="chips" id="quick">${QUICK.map(([t], i) => `<button class="chip" data-q="${i}">${t}</button>`).join('')}</div>
-    <div class="msgs" id="msgs">${msgs.length ? '' : `<div class="msg st">Привіт! Я Макс, твій стиліст. Питай що завгодно: що вдягнути, що купити, як поєднати, які парфуми взяти. Можеш кинути фото.</div>`}
+    <div class="msgs" id="msgs">${msgs.length ? '' : `<div class="msg st">Привіт! Я Макс, твій стиліст. Питай що завгодно: що вдягнути, що купити, як поєднати, які парфуми взяти. Можеш кинути фото.</div>${bak?.length ? '<button class="btn sm" id="chatBack" style="align-self:flex-start;margin-top:6px">↩ Повернути попередню розмову</button>' : ''}`}
       ${msgs.map(bubble).join('')}${!chatBusy && msgs[msgs.length - 1]?.role === 'user' ? retryBox('Макс не встиг відповісти на останнє повідомлення.') : ''}${chatBusy ? '<div class="msg st" id="ghost"><span class="spin"></span><span class="sub livest">Макс відповідає…</span></div>' : ''}</div>
     <div class="composer"><button class="round" id="att" aria-label="Фото">${I.clip}</button>
       <textarea id="txt" rows="1" placeholder="Напиши або скажи…">${esc(localStorage.getItem(DRAFT) || '')}</textarea>
@@ -2698,7 +2705,18 @@ async function viewChat() {
   m.querySelectorAll('.msg img').forEach((im) => im.addEventListener('load', toBottom, { once: true }));
   bindRetry();
   let pending = [];
-  $('#clear').onclick = async () => { if (confirm('Почати нову розмову?')) { await kv.set('chat', []); viewChat(); } };
+  $('#clear').onclick = async () => { if (chatBusy) return toast('Макс ще відповідає…');
+    if (!confirm('Почати нову розмову?')) return;
+    const old = (await kv.get('chat')) || [];
+    if (old.length) await kv.set(CHAT_BAK, old);
+    await kv.set(CHAT_CLEARED, Date.now());
+    await kv.set('chat', []); chatRev++; viewChat();
+  };
+  $('#chatBack') && ($('#chatBack').onclick = async () => {
+    const now = Date.now();
+    await updateChat((cur) => [...bak.map((x, i) => ({ ...x, id: uid(), at: now + i })), ...cur]); // нові позначки: очищення їх більше не стосується
+    chatRev++; await kv.set(CHAT_BAK, null); viewChat();
+  });
   $('#att').onclick = async () => {
     const files = await pickFiles({ multiple: true });
     for (const f of files.slice(0, 4)) pending.push(await fileToJpeg(f, 1280));
@@ -2919,9 +2937,8 @@ async function sendChat(text, imgs) {
     // Попереднє питання лишилось без відповіді — його фото теж надсилаємо
     const left = msgs[msgs.length - 1]?.role === 'user' ? (await kv.get(PENDING)) || [] : [];
     imgs = [...left, ...imgs].slice(-4);
-    msgs.push({ role: 'user', text, imgs: thumbs });
     await kv.set(PENDING, imgs);
-    await kv.set('chat', msgs);
+    await pushChat({ role: 'user', text, imgs: thumbs });
     $('#retryBox')?.remove();
     if ($('#txt')) { $('#txt').value = ''; $('#txt').dispatchEvent(new Event('input')); }
     localStorage.removeItem(DRAFT);
@@ -3007,8 +3024,7 @@ async function answerChat(imgs) {
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
     out = final.text || out;
     out = await rememberLikes(out);
-    msgs.push({ role: 'assistant', text: out });
-    await kv.set('chat', msgs);
+    await pushChat({ role: 'assistant', text: out });
     await kv.set(PENDING, []);
     if (live.isConnected) { live.innerHTML = md(out) + CP; live.removeAttribute('id'); }
     else if (state.tab === 'chat') viewChat(); // сторінку перемалювали під час відповіді — показуємо збережене
@@ -3016,8 +3032,7 @@ async function answerChat(imgs) {
     if (e.message === 'Зупинено' && out.trim()) {
       // Зупинив посеред відповіді — лишаємо те, що Макс уже написав
       out = stripTags(out);
-      msgs.push({ role: 'assistant', text: out + '\n\n(зупинено)' });
-      await kv.set('chat', msgs);
+      await pushChat({ role: 'assistant', text: out + '\n\n(зупинено)' });
       if (live.isConnected) { live.innerHTML = md(out) + '<div class="sub" style="margin-top:6px">⏹ зупинено</div>' + CP; live.removeAttribute('id'); }
     } else {
       // Питання й фото лишаються в чаті — можна надіслати ще раз одним натиском

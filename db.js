@@ -23,7 +23,8 @@ function open() {
 async function run(store, mode, fn) {
   const d = await open();
   return new Promise((resolve, reject) => {
-    const t = d.transaction(store, mode);
+    // strict: запис справді на диску, навіть якщо iPhone одразу закриє програму
+    const t = mode === 'readwrite' ? d.transaction(store, mode, { durability: 'strict' }) : d.transaction(store, mode);
     const r = fn(t.objectStore(store));
     t.oncomplete = () => resolve(r ? r.result : undefined);
     t.onerror = () => reject(t.error);
@@ -70,3 +71,41 @@ export const kv = {
   get: (k) => db.get('kv', k),
   set: (k, v) => db.put('kv', v, k),
 };
+
+// ---------- Чат: ніколи не замінюємо цілком, лише доповнюємо ----------
+export const CHAT_CLEARED = 'chatCleared'; // коли натиснули «Нова розмова»
+const msgKey = (m) => m.id || `${m.role}|${m.text}`;
+// Об'єднує дві копії розмови (телефон і ноутбук): жодне повідомлення не губиться, крім очищених кнопкою «Нова розмова»
+export function mergeChat(a, b, cleared = 0) {
+  a = (a || []).filter((m) => !cleared || (m.at || 0) > cleared);
+  b = (b || []).filter((m) => !cleared || (m.at || 0) > cleared);
+  let i = 0;
+  while (i < a.length && i < b.length && msgKey(a[i]) === msgKey(b[i])) i++;
+  const left = a.slice(i), right = b.slice(i);
+  const count = new Map();
+  left.forEach((m) => count.set(msgKey(m), (count.get(msgKey(m)) || 0) + 1));
+  const extra = right.filter((m) => { const k = msgKey(m), n = count.get(k) || 0; if (n) { count.set(k, n - 1); return false; } return true; });
+  const out = [];
+  let l = 0, r = 0;
+  while (l < left.length || r < extra.length) {
+    if (r >= extra.length) out.push(left[l++]);
+    else if (l >= left.length) out.push(extra[r++]);
+    else out.push((extra[r].at || 0) < (left[l].at || 0) ? extra[r++] : left[l++]);
+  }
+  return [...a.slice(0, i), ...out];
+}
+export const sameChat = (a, b) => (a || []).length === (b || []).length && (a || []).every((m, i) => msgKey(m) === msgKey(b[i]));
+// Прочитати й записати однією дією, щоб між ними ніхто не встиг змінити чат. quiet — без позначки для хмари
+export async function updateChat(fn, quiet = false) {
+  const d = await open();
+  const next = await new Promise((resolve, reject) => {
+    const t = d.transaction('kv', 'readwrite', { durability: 'strict' });
+    const st = t.objectStore('kv');
+    let out;
+    st.get('chat').onsuccess = (e) => { try { out = fn(e.target.result || []); st.put(out, 'chat'); } catch (x) { reject(x); t.abort(); } };
+    t.oncomplete = () => resolve(out);
+    t.onerror = t.onabort = () => reject(t.error);
+  });
+  if (!quiet) mark('kv', 'chat');
+  return next;
+}

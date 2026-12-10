@@ -1,7 +1,7 @@
 // Хмара: синхронізація телефона й ноутбука через Supabase (безкоштовний тариф).
 // Одна таблица records: (user_id, store, key) → data. Доступ лише до своїх рядків (RLS).
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2.120.0';
-import { db, getDirty, setDirty, onLocalChange } from './db.js';
+import { db, getDirty, setDirty, onLocalChange, updateChat, mergeChat, sameChat, CHAT_CLEARED } from './db.js';
 
 // Публічні дані проєкту Supabase (не секрет: доступ захищено входом і правилами RLS)
 const SUPABASE_URL = 'https://tftsahffvjopffvgnsbz.supabase.co';
@@ -68,6 +68,25 @@ async function markAllDirty() {
   setDirty(d);
 }
 
+// Чат з хмари об'єднуємо з тим, що на пристрої (раніше копія з хмари заміняла його цілком, і новіші повідомлення зникали)
+async function mergeCloudChat(remote) {
+  const cleared = (await db.get('kv', CHAT_CLEARED)) || 0;
+  let before;
+  const after = await updateChat((cur) => { before = cur; return mergeChat(cur, remote, cleared); }, true);
+  if (!sameChat(after, remote)) await updateChat((cur) => cur); // у нас є більше, ніж у хмарі, — відправимо
+  return !sameChat(before, after);
+}
+// Перед відправкою свого чату — забрати з хмари те, чого тут немає
+async function chatFirst() {
+  if (!getDirty()['kv|chat']) return 0;
+  const { data: rows, error } = await client().from('records').select('key,data,updated_at').eq('store', 'kv').in('key', ['chat', CHAT_CLEARED]);
+  if (error) throw error;
+  const c = rows.find((r) => r.key === CHAT_CLEARED), chat = rows.find((r) => r.key === 'chat');
+  if (c && c.data > ((await db.get('kv', CHAT_CLEARED)) || 0)) await db.putRaw('kv', c.data, CHAT_CLEARED);
+  if (!chat || (getVer()['kv|chat'] || 0) >= chat.updated_at) return 0;
+  return (await mergeCloudChat(chat.data)) ? 1 : 0;
+}
+
 // Відправити свої зміни і забрати чужі. Хто змінив пізніше — той і правий.
 export async function syncNow() {
   if (!cloudReady()) return;
@@ -77,6 +96,7 @@ export async function syncNow() {
   busy = true;
   emit({ state: 'busy' });
   try {
+    let changed = await chatFirst();
     // 1) Відправляємо локальні зміни невеликими пачками (фото роблять рядки важкими)
     const dirty = getDirty();
     const keys = Object.keys(dirty);
@@ -109,7 +129,7 @@ export async function syncNow() {
 
     // 2) Забираємо зміни з інших пристроїв: спершу лише «що змінилось», потім дані тільки для потрібного
     const since = +(localStorage.getItem(LAST_PULL) || 0);
-    let maxSeen = since, from = 0, changed = 0;
+    let maxSeen = since, from = 0;
     const pending = getDirty(), ver = getVer(), need = [];
     for (;;) {
       const { data: rows, error } = await client().from('records').select('store,key,deleted,updated_at')
@@ -119,12 +139,13 @@ export async function syncNow() {
         maxSeen = Math.max(maxSeen, r.updated_at);
         const k = `${r.store}|${r.key}`;
         if ((ver[k] || 0) >= r.updated_at) continue;      // це наша ж зміна або вже маємо
-        if (pending[k] && pending[k].t >= r.updated_at) continue; // локальна зміна новіша
+        if (k !== 'kv|chat' && pending[k] && pending[k].t >= r.updated_at) continue; // локальна зміна новіша
         need.push(r);
       }
       if (rows.length < 500) break;
       from += 500;
     }
+    need.sort((a, b) => (b.key === CHAT_CLEARED) - (a.key === CHAT_CLEARED)); // спершу — чи не очистили розмову
     for (let i = 0; i < need.length; i += 10) {
       const part = need.slice(i, i + 10);
       const byStore = {};
@@ -132,7 +153,11 @@ export async function syncNow() {
       for (const [store, keys] of Object.entries(byStore)) {
         const { data: rows, error } = await client().from('records').select('store,key,data,deleted,updated_at').eq('store', store).in('key', keys);
         if (error) throw error;
+        rows.sort((a, b) => (b.key === CHAT_CLEARED) - (a.key === CHAT_CLEARED));
         for (const r of rows) {
+          const k = `${r.store}|${r.key}`;
+          if (k === 'kv|chat') { if (await mergeCloudChat(r.data)) changed++; ver[k] = r.updated_at; continue; }
+          if ((getDirty()[k]?.t || 0) > r.updated_at) continue; // змінили тут, поки качали
           if (r.deleted) await db.delRaw(r.store, r.key);
           else await db.putRaw(r.store, r.data, r.key);
           ver[`${r.store}|${r.key}`] = r.updated_at;
