@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="uk"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex">
+<title>FITLY — чат на цьому пристрої</title>
+<style>
+body{font:16px/1.5 system-ui,sans-serif;max-width:640px;margin:0 auto;padding:24px 16px 60px;background:#EFE8DA;color:#2A2A1E}
+h1{font-size:22px;margin:0 0 8px}.sub{color:#6d634f;font-size:14px}
+button{font:inherit;font-weight:600;background:#3A3C28;color:#fff;border:0;border-radius:14px;padding:13px 18px;width:100%;margin:16px 0;cursor:pointer}
+button[hidden]{display:none}
+.m{background:#F8F3E9;border:1px solid #DDD3BF;border-radius:14px;padding:10px 13px;margin:8px 60px 8px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:14px}
+.m.u{background:#E4D6B8;margin:8px 0 8px 60px}
+</style></head><body>
+<h1>Чат, збережений на цьому пристрої</h1>
+<div class="sub">Ця сторінка лише читає: нічого не змінює і нікуди не надсилає.</div>
+<p id="st">Читаю…</p><button id="save" hidden>Зберегти чат у файл</button><div id="list"></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const say = (t) => { $('st').textContent = t; };
+const EMPTY = 'У цьому браузері чату FITLY немає. Спробуй той браузер, у якому ти зазвичай відкриваєш FITLY на цьому пристрої.';
+const rq = indexedDB.open('fitly');
+let fresh = false;
+// Бази тут немає — не створюємо порожню
+rq.onupgradeneeded = () => { fresh = true; rq.transaction.abort(); };
+rq.onerror = () => say(fresh ? EMPTY : 'Не вдалося прочитати: ' + (rq.error && rq.error.message));
+rq.onblocked = () => say('Закрий усі вкладки з FITLY й онови цю сторінку.');
+rq.onsuccess = () => {
+  const d = rq.result;
+  if (!d.objectStoreNames.contains('kv')) { d.close(); return say(EMPTY); }
+  const g = d.transaction('kv', 'readonly').objectStore('kv').get('chat');
+  g.onerror = () => { d.close(); say('Не вдалося прочитати чат.'); };
+  g.onsuccess = () => {
+    d.close();
+    const chat = Array.isArray(g.result) ? g.result : [];
+    if (!chat.length) return say(EMPTY);
+    say('Повідомлень: ' + chat.length + '. Нижче останні 30, найновіші вгорі.');
+    chat.slice(-30).reverse().forEach((m) => { const e = document.createElement('div'); e.className = 'm' + (m.role === 'user' ? ' u' : ''); e.textContent = m.text || '(фото)'; $('list').append(e); });
+    $('save').hidden = false;
+    $('save').onclick = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([JSON.stringify({ chat })], { type: 'application/json' }));
+      a.download = 'fitly-chat.json'; a.click();
+      $('save').textContent = '✓ Збережено в «Завантаження»: fitly-chat.json';
+    };
+  };
+};
+</script></body></html>
