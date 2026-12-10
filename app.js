@@ -1,4 +1,4 @@
-import { updateChat, CHAT_CLEARED, db, kv } from './db.js';
+import { updateChat, mergeChat, CHAT_CLEARED, db, kv } from './db.js';
 import { getWeather, geocode, weatherSummary, weatherTomorrow, tripForecast } from './weather.js';
 import { fileToJpeg, cutoutOnWhite, downloadImage, videoFrames } from './images.js';
 import { tryOn, tryOnLower, getHfToken, setHfToken } from './tryon.js';
@@ -3379,7 +3379,9 @@ function profSection(id, onDone) {
     push: ['Сповіщення', `<div class="sub">Щоранку о 7:00: погода й «Макс готовий підібрати outfits». А ще — коли річ із «Бажаного» подешевшає. Працює, коли FITLY додана на екран «Додому».</div>
       <button class="btn pri full" style="margin-top:8px" id="pushBtn">Увімкнути сповіщення</button><div id="pushOut"></div>`],
     backup: ['Резервна копія', `<div class="sub">Файл з усім гардеробом і налаштуваннями — на випадок, якщо щось піде не так.</div>
-      <div class="btns"><button class="btn" id="exp">Зберегти копію</button><button class="btn" id="imp">Відновити з копії</button></div>`],
+      <div class="btns"><button class="btn" id="exp">Зберегти копію</button><button class="btn" id="imp">Відновити з копії</button></div>
+      <button class="btn full" style="margin-top:8px" id="impChat">Повернути лише чат із копії</button>
+      <div class="sub" style="margin-top:6px">Додасть у розмову з Максом повідомлення, яких бракує. Гардероб, профіль і решту не змінить.</div>`],
   };
   const [title, html] = T[id];
   const s = sheet(`<div class="h" style="margin-top:0">${title}</div>${html}`, onDone);
@@ -3423,6 +3425,7 @@ function profSection(id, onDone) {
   on('#bagsBtn', () => bagsSheet());
   on('#exp', exportBackup);
   on('#imp', importBackup);
+  on('#impChat', importChatOnly);
   if ($('#cloudCard', el)) renderCloud($('#cloudCard', el));
   on('#pushBtn', () => enablePush($('#pushOut', el)));
   on('#anBody', () => analysisFlow('body'));
@@ -3476,6 +3479,28 @@ async function exportBackup() {
   a.click();
 }
 
+// Повідомлення з копії додаємо до теперішніх — нічого не стираючи
+async function addChat(list) {
+  const cleared = (await kv.get(CHAT_CLEARED)) || 0;
+  let n = 0;
+  // Розмову колись очистили — даємо повідомленням нову дату, щоб хмара не прибрала їх знову
+  const add = list.filter((m) => m && m.role && typeof m.text === 'string').map((m, i) => (cleared && (m.at || 0) <= cleared ? { ...m, at: cleared + 1 + i } : m));
+  await updateChat((cur) => { const r = mergeChat(cur, add); n = r.length - cur.length; return r; });
+  chatRev++;
+  return n;
+}
+async function importChatOnly() {
+  const [file] = await pickFiles({ accept: '.json,application/json,text/plain' });
+  if (!file) return;
+  try {
+    const d = JSON.parse(await file.text());
+    if (!Array.isArray(d.chat) || !d.chat.length) return toast('У цьому файлі немає розмови');
+    const n = await addChat(d.chat);
+    toast(n ? `Повернуто повідомлень: ${n}` : 'У копії немає нічого нового — усе вже є в чаті');
+    if (n) { document.querySelectorAll('.sheet-bg').forEach((x) => x.remove()); state.tab = 'chat'; render(); }
+  } catch (e) { toast('Не вдалося прочитати файл: ' + (e.message || e)); }
+}
+
 async function importBackup() {
   const [file] = await pickFiles({ accept: '.json,application/json,text/plain' });
   if (!file) return;
@@ -3484,7 +3509,7 @@ async function importBackup() {
     for (const it of d.items || []) await db.put('items', it);
     for (const x of d.diary || []) await db.put('diary', x);
     if (d.profile) await kv.set('profile', { ...(await kv.get('profile')), ...d.profile });
-    if (d.chat) await kv.set('chat', d.chat);
+    if (d.chat) await addChat(d.chat);
     if (d.shop) await kv.set('shop_history', d.shop);
     if (d.myOutfits) await kv.set('myOutfits', d.myOutfits);
     document.querySelectorAll('.sheet-bg').forEach((x) => x.remove());
