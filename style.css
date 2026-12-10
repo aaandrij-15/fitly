@@ -94,7 +94,13 @@ svg.i{width:23px;height:23px;stroke:currentColor;fill:none;stroke-width:1.7;stro
 .me{margin-left:auto;background:var(--accent);color:var(--accent-ink);border-bottom-right-radius:6px}
 .st{background:var(--card);border:1px solid var(--line);border-bottom-left-radius:6px}
 .composer{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(74px + var(--safe-b));width:100%;max-width:560px;padding:8px 12px;background:var(--bg);display:flex;gap:8px;align-items:center;z-index:9}
-.composer input[type=text]{border-radius:99px}
+.composer{align-items:flex-end}
+.composer textarea{border-radius:21px;min-height:42px;height:42px;padding:9px 14px;line-height:1.4;resize:none;overflow-y:hidden;overflow-wrap:anywhere;flex:1}
+/* Копіювання: кнопка під повідомленням Макса; на телефоні виділення — лише в окремому вікні (довге натискання) */
+.cp{display:block;margin:6px 0 -4px -6px;padding:6px;color:var(--muted);background:none;border:0}
+.cp .i{width:17px;height:17px}
+.cptext{margin-top:10px;font-size:16px;line-height:1.5;resize:none;-webkit-user-select:text;user-select:text}
+@media (pointer:coarse){.msgs{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}.msg a{-webkit-touch-callout:default}}
 .round{width:42px;height:42px;border-radius:50%;flex:none;display:flex;align-items:center;justify-content:center;border:1px solid var(--line);background:var(--card)}
 .round.pri{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
 .round.rec{background:var(--bad);color:#fff;border-color:var(--bad)}

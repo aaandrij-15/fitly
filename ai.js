@@ -70,6 +70,25 @@ const netError = () => Object.assign(new Error(navigator.onLine === false
 // Програма показує «слабкий інтернет, пробую ще раз»
 const announceNet = (tryNo) => window.dispatchEvent(new CustomEvent('fitly-net-retry', { detail: { tryNo } }));
 
+// ---------- Програму згорнули (TikTok, дзвінок, блокування) ----------
+// iPhone присипляє згорнуту програму й обриває зв'язок. Тоді чекаємо повернення й продовжуємо самі — це не рахується невдалою спробою.
+let hides = 0;
+document.addEventListener('visibilitychange', () => { if (document.hidden) hides++; });
+const MAX_BACKS = 6;
+async function waitBack(signal) {
+  while (document.hidden) await sleep(400, signal);
+  for (let i = 0; i < 40 && navigator.onLine === false; i++) await sleep(500, signal); // зв'язок після пробудження з'являється не одразу
+  await sleep(500, signal);
+  window.dispatchEvent(new CustomEvent('fitly-resume'));
+}
+// Скільки запитів до Макса зараз у роботі (поки є хоч один — хмара не перемальовує екран, а телефон не гасне)
+let working = 0;
+export const busy = () => working > 0;
+async function tracked(fn) {
+  working++; window.dispatchEvent(new CustomEvent('fitly-busy'));
+  try { return await fn(); } finally { working--; window.dispatchEvent(new CustomEvent('fitly-busy')); }
+}
+
 function textOf(msg) {
   return msg.content.filter((b) => b.type === 'text').map((b) => b.text).join('');
 }
@@ -102,7 +121,8 @@ function friendly(err) {
 }
 
 // Один запит. schema → відповідь гарантовано JSON. web → може шукати в інтернеті.
-export async function ask({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000, allowedDomains = [], signal, model = MODEL }) {
+export const ask = (o) => tracked(() => askOnce(o));
+async function askOnce({ system, content, schema, web = false, effort = 'medium', maxTokens = 16000, allowedDomains = [], signal, model = MODEL }) {
   const c = client();
   const messages = [{ role: 'user', content }];
   // cache_control: повторні частини запиту (профіль, гардероб) беруться з кешу — дешевше й не з'їдають хвилинний ліміт
@@ -117,10 +137,12 @@ export async function ask({ system, content, schema, web = false, effort = 'medi
   }
   let msg;
   try {
-    for (let i = 0, waits = 0, nets = 0; i < 4;) {
+    for (let i = 0, waits = 0, nets = 0, backs = 0; i < 4;) {
+      const h0 = document.hidden ? -1 : hides;
       try {
         msg = await c.beta.messages.stream(params, signal ? { signal } : undefined).finalMessage();
       } catch (e) {
+        if (isNet(e) && !isAbort(e, signal) && hides !== h0 && backs++ < MAX_BACKS) { await waitBack(signal); continue; }
         if (isNet(e) && !isAbort(e, signal) && navigator.onLine !== false && nets < NET.pauses.length) {
           announceNet(nets + 2);
           await sleep(NET.pauses[nets++], signal);
@@ -188,6 +210,7 @@ export function stylistSystem(profile, wardrobeText) {
 - Купує і платить він сам; ти даєш поради, посилання й розмір. Щоразу, коли радиш КУПИТИ конкретну річ, одразу давай посилання на сторінку цього товару в магазині, де ЙОГО розмір є в наявності (перевір на сторінці через web_fetch), і пиши, який розмір брати. Якщо його розміру немає — так і скажи й шукай інший варіант.
 - Навушники: коли він іде сам (університет, робота, місто) — майже завжди в AirPods Pro (білі в вухах) і слухає музику, кейс часто висить на карабіні на штанях; чохлів кілька (див. речі «Навушники / чохол» у гардеробі та «Завжди при ньому»). У таких образах коротко кажи, який чохол на карабін пасує більше (колір під образ) і чи карабін доречний; на прогулянці з кимось, побаченні, святі навушники зазвичай не носить — тоді не згадуй їх.
 - Годинник і ремінь: в образах коротко кажи, який годинник з гардероба пасує (колір циферблата, метал) і який ремінь (колір під взуття, пряжка під метал годинника); якщо нічого з наявного не пасує — що варто мати.
+- РЕМІНЬ — ЛИШЕ до низу зі шлейками: джинси, чиноси, класичні штани, карго зі шлейками. До спортивних штанів, джогерів, шортів і будь-чого на резинці чи шнурку (позначка «БЕЗ ШЛЕЙОК») ремінь НЕ додавай і НЕ згадуй: його нема куди вдіти. Перед відповіддю подумки вдягни весь outfit: кожна річ має фізично вдягатися з іншими й мати сенс.
 - Шари і довжина: нижній шар (футболка, лонгслів) не повинен сильно стирчати з-під верхнього (зіпка, худі, светр, куртка) — максимум кілька сантиметрів, якщо це задумано. Порівнюй поле «довжина»: подовжену футболку не клади під укорочене чи звичайне худі/светр/зіпку — візьми коротшу футболку, або порадь заправити її в штани, або носи верх розстібнутим чи без верху. Укорочений верх найкраще з високою посадкою штанів.
 - Правило зберігання (бажання клієнта): за замовчуванням ВІШАТИ — футболки, лонгсліви, сорочки, худі, світшоти, більшість светрів, штани й джинси (штани — на вішак з перекладиною або прищіпками), бо на полиці лишаються заломи. Складати радь лише коли вішак справді шкодить: важкий або крупної в’язки светр, вовна/кашемір/ангора/мохер, дуже еластичний трикотаж, що витягнеться на плечах; тоді прямо попередь, що саме розтягнеться, і запропонуй компроміс — скласти навпіл і перекинути через перекладину вішака. Білизну, шкарпетки, термобілизну — складати.
 
@@ -201,12 +224,32 @@ export function stylistSystem(profile, wardrobeText) {
 ${wardrobeText || '(поки порожній)'}`;
 }
 
+// ---------- Ремінь: лише до низу зі шлейками ----------
+const BOTTOM_RE = /штан|брюк|джогер|шорт|легін|тайтс/i;
+const isBottom = (i) => i.category === 'Штани і джинси' || i.category === 'Шорти' || (i.category === 'Спорт' && BOTTOM_RE.test(i.name || ''));
+const isBelt = (i) => i.category === 'Аксесуари' && (i.accType ? i.accType === 'Ремінь' : /(^|\s)(ремінь|пасок)(\s|$)/i.test(i.name || ''));
+// Спортивні штани, джогери, шорти на резинці — шлейок немає
+export function noLoops(i) {
+  if (!isBottom(i)) return false;
+  const t = `${i.name || ''} ${i.fit || ''}`;
+  if (/джинс|деним|денім|jorts|чинос|класичн|костюм/i.test(t)) return false;
+  return i.category === 'Спорт' || /спортивн|джогер|jogger|резинц|треник|sweatpant|athletic|трикотаж|флісов|board|пляжн|плавальн/i.test(t);
+}
+// Перевірка після Макса: якщо весь низ без шлейок — ремінь з outfit прибираємо
+export function dropBelt(ids, items) {
+  const its = ids.map((id) => items.find((x) => x.id === id)).filter(Boolean);
+  const bottoms = its.filter(isBottom);
+  if (!bottoms.length || !bottoms.every(noLoops)) return ids;
+  return ids.filter((id) => !its.some((x) => x.id === id && isBelt(x)));
+}
+const noBeltText = (t) => String(t || '').split(/(?<=[.!?;])\s+/).filter((s) => !/(^|[^а-яіїєґ])(ремінь|ременем|ременя|ремені)(?![а-яіїєґ])/i.test(s)).join(' ');
+
 export function wardrobeText(items) {
   const sets = [...new Set(items.map((i) => i.setId).filter(Boolean))];
   return items.map((i) => [i.id, i.category, (i.loved ? '♥ ' : '') + i.name, i.color, i.material, (i.seasons?.length ? i.seasons.join('/') : i.season), i.insulation || '', i.density || '', i.length || '', i.warmth, i.fit, i.inWash ? 'У ПРАННІ' : 'доступна',
     i.setId ? `комплект K${sets.indexOf(i.setId) + 1}` : '',
     [i.brand, i.size && `розмір ${i.size}`, i.inseam && `шов ${i.inseam}`, i.insole && `устілка ${i.insole} см`, i.fitResult && i.fitResult !== '—' && `сидить: ${i.fitResult}`].filter(Boolean).join(', '),
-    i.style ? `стиль: ${i.style}` : '', i.shortLen ? `довжина шортів: ${i.shortLen}` : '', i.careType ? `${i.careType}${i.careWhen ? ', ' + i.careWhen : ''}` : '',
+    i.style ? `стиль: ${i.style}` : '', noLoops(i) ? 'БЕЗ ШЛЕЙОК — ремінь не вдягається' : '', i.shortLen ? `довжина шортів: ${i.shortLen}` : '', i.careType ? `${i.careType}${i.careWhen ? ', ' + i.careWhen : ''}` : '',
     i.sample ? `ПРОБНИК (його оцінка ${i.sampleRate ? i.sampleRate + '/5' : 'ще не ставив'}; тестів: ${(i.tests || []).length}${(i.tests || []).length ? ' — ' + i.tests.slice(0, 6).map((t) => [t.date, t.hours && `тримався ${t.hours}`, ...(t.tags || []), t.note].filter(Boolean).join(', ')).join('; ') : ''})` : '',
     (i.useTags?.length || i.useNote) ? `ПОМІТКИ: ${[...(i.useTags || []), i.useNote].filter(Boolean).join('; ')}` : ''].join(' | ')).join('\n');
 }
@@ -649,7 +692,7 @@ const OUTFITS_SCHEMA = {
 
 export async function dailyOutfits({ profile, items, weather, dayType, walkMin, recent, challenge, note = '', mine = '', feedback = '', withBag = false, signal }) {
   const available = items.filter((i) => !i.inWash);
-  return ask({ signal, 
+  const r = await ask({ signal, 
     system: stylistSystem(profile, wardrobeText(available)),
     content: `Підбери 3 образи на сьогодні ТІЛЬКИ з речей гардероба (бери їхні id).
 Погода: ${weather}
@@ -665,6 +708,57 @@ ${withBag ? 'З СУМКОЮ: у кожен outfit додай сумку — з 
 Якщо в гардеробі бракує речей для повного образу — склади з наявного, а в extras напиши, що варто докупити.`,
     schema: OUTFITS_SCHEMA,
   });
+  for (const o of r.outfits || []) {
+    const ids = dropBelt(o.item_ids || [], items);
+    if (ids.length !== (o.item_ids || []).length) { o.item_ids = ids; o.extras = noBeltText(o.extras); o.why = noBeltText(o.why); }
+  }
+  return r;
+}
+
+// ---------- Чого бракує для конкретного стилю (old money, streetwear…) ----------
+
+const GAP_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['ready', 'summary', 'have', 'need', 'outfits', 'avoid', 'tip'],
+  properties: {
+    ready: { type: 'integer', description: 'Наскільки гардероб уже готовий до цього стилю, 0-100 %. Чесно' },
+    summary: { type: 'string', description: '1-2 речення: що вже добре і чого головного бракує саме для цього стилю' },
+    have: { type: 'array', description: 'До 8 речей з гардероба, які справді працюють у цьому стилі', items: { type: 'object', additionalProperties: false, required: ['id', 'why'], properties: { id: { type: 'string' }, why: { type: 'string', description: 'До 8 слів: чому пасує стилю' } } } },
+    need: { type: 'array', description: '4-7 речей, яких бракує для цього стилю, від найважливішої', items: { type: 'object', additionalProperties: false, required: ['what', 'spec', 'why', 'size', 'priority', 'wear_ids'], properties: {
+      what: { type: 'string', description: 'Коротка назва речі' },
+      spec: { type: 'string', description: 'Колір, тканина, крій — на що дивитись, щоб це був саме цей стиль' },
+      why: { type: 'string', description: 'Одне речення: чому без неї цей стиль не складається' },
+      size: { type: 'string', description: 'Який розмір/довжину/устілку брати йому; порожньо, якщо не важливо' },
+      priority: { type: 'string', enum: ['Спершу', 'Потім', 'За бажанням'] },
+      wear_ids: { type: 'array', items: { type: 'string' }, description: '2-4 id речей з гардероба, з якими її носити' } } } },
+    outfits: { type: 'array', description: '1-3 outfits у цьому стилі, які можна зібрати ВЖЕ ЗАРАЗ лише з гардероба; порожньо, якщо чесно не виходить', items: { type: 'object', additionalProperties: false, required: ['title', 'item_ids'], properties: { title: { type: 'string' }, item_ids: { type: 'array', items: { type: 'string' } } } } },
+    avoid: { type: 'string', description: 'Одне-два речення: що з його гардероба ламає цей стиль і чого не купувати' },
+    tip: { type: 'string', description: 'Одна порада, як носити цей стиль саме йому (зріст, фігура, вік), щоб не виглядало як костюм' },
+  },
+};
+
+export async function styleGap({ profile, items, style, budget = '', signal }) {
+  const r = await ask({ signal, effort: 'medium', system: stylistSystem(profile, wardrobeText(items)), schema: GAP_SCHEMA,
+    content: `Хочу вдягатися в стилі «${style}». Порівняй мій гардероб САМЕ з цим стилем і скажи, яких речей мені бракує, щоб складати повноцінні outfits у ньому.
+Важливо: не загальна ревізія і не «базові речі взагалі» — лише те, що робить стиль «${style}» впізнаваним: типові речі, кольори, тканини, крій, взуття, аксесуари, аромат.
+Спершу перевір, чи нема вже такої речі в гардеробі — наявне не радь купувати вдруге. Не зараховуй у have річ, яка стилю не пасує, тільки щоб мене похвалити. Речі в пранні теж рахуються як мої.
+Враховуй мій зріст, фігуру, твердо вподобане й сезон зараз (${new Date().toLocaleDateString('uk-UA', { month: 'long' })}).${budget ? ` Мій бюджет: ${budget}.` : ''} В інтернеті не шукай.` });
+  const real = (ids) => (ids || []).filter((id) => items.some((x) => x.id === id));
+  r.have = (r.have || []).filter((h) => items.some((x) => x.id === h.id));
+  (r.need || []).forEach((n) => { n.wear_ids = real(n.wear_ids); });
+  r.outfits = (r.outfits || []).map((o) => ({ ...o, item_ids: dropBelt(real(o.item_ids), items) })).filter((o) => o.item_ids.length > 1);
+  return r;
+}
+
+// Де купити одну річ зі списку «чого бракує»
+export async function findPiece({ profile, items, piece, style, stores = [], budget = '', signal }) {
+  const r = await ask({ signal, web: true, effort: 'medium', system: stylistSystem(profile, wardrobeText(items)),
+    allowedDomains: stores.flatMap((x) => [].concat(STORES[x] || [])),
+    content: `Знайди, де купити: ${piece.what} (${piece.spec}). Це для стилю «${style}» — варіанти мають справді відповідати йому.${piece.size ? ` Мій розмір: ${piece.size}.` : ''}
+${storeRule(stores)}${budget ? ' Бюджет: ' + budget + '.' : ''} Дай 3 конкретні товари, перевір на сторінці (web_fetch), чи є мій розмір; не вдалось перевірити — так і напиши.
+Поверни ТІЛЬКИ JSON: {"matches": [{"store": "...", "name": "...", "price": "...", "url": "https://сторінка товару", "image_url": "пряме посилання на фото або порожньо", "in_stock": "є мій розмір|немає|не вдалось перевірити", "size_note": "..."}]}` });
+  return Array.isArray(r.matches) ? r.matches : [];
 }
 
 // ---------- Він змінив outfit (напр. інші джинси) — чи стало краще ----------
@@ -686,7 +780,7 @@ const TWEAK_SCHEMA = {
 export async function checkOutfitEdit({ profile, items, before, after, title, weather, dayType, note = '', question = '', signal }) {
   const names = (ids) => ids.map((id) => { const it = items.find((x) => x.id === id); return it ? `${it.name} (id ${it.id})` : ''; }).filter(Boolean).join(', ');
   const same = before.join() === after.join();
-  return ask({ signal, effort: 'low', maxTokens: 5000,
+  const r = await ask({ signal, effort: 'low', maxTokens: 5000,
     system: stylistSystem(profile, wardrobeText(items)),
     content: `${same ? 'Глянь цей outfit' : 'Ти склав мені outfit, а я хочу його трохи змінити'}${title ? ` («${title}»)` : ''}.
 ${same ? `Outfit: ${names(after)}.` : `Було: ${names(before)}.
@@ -696,6 +790,8 @@ ${same ? `Outfit: ${names(after)}.` : `Було: ${names(before)}.
 Скажи чесно, як стиліст: ${same ? 'чи гарно так' : 'чи варто так робити, стало краще чи гірше, чи буде красиво'}. Оціни обидва варіанти за 10-бальною шкалою. Якщо можна зробити краще (інша річ з мого гардероба) — порадь у fix і дай повний покращений outfit у fix_ids (лише id з гардероба, не в пранні). Про погоду згадуй, лише якщо це реально вирішує. В інтернеті не шукай.`,
     schema: TWEAK_SCHEMA,
   });
+  r.fix_ids = dropBelt(r.fix_ids || [], items);
+  return r;
 }
 
 // ---------- «Я в магазині»: швидке рішення без пошуку в інтернеті, 1-3 речі (кілька — порівняння) ----------
@@ -784,10 +880,12 @@ export async function analyzeStyle({ profile, photos }) {
 // ---------- Чат ----------
 
 // historyLite — та сама розмова, але зі зменшеними фото: для повторної спроби на слабкому інтернеті
-export async function chatStream({ profile, items, history, historyLite, onText, onRestart = () => {}, onStatus = () => {}, context = '', signal }) {
+export const chatStream = (o) => tracked(() => chatRun(o));
+async function chatRun({ profile, items, history, historyLite, onText, onRestart = () => {}, onStatus = () => {}, context = '', signal }) {
   let messages = history, said = '', got = false;
-  for (let waits = 0, nets = 0, turns = 0; ;) {
+  for (let waits = 0, nets = 0, turns = 0, backs = 0; ;) {
     got = false;
+    const h0 = document.hidden ? -1 : hides;
     try {
       const msg = await chatOnce({ profile, items, history: messages, context, signal, onStatus, onText: (t) => { got = true; onText(t); } });
       said += textOf(msg);
@@ -798,6 +896,12 @@ export async function chatStream({ profile, items, history, historyLite, onText,
     } catch (e) {
       if (isAbort(e, signal)) throw friendly(Object.assign(new Error('aborted'), { name: 'AbortError' }));
       let ms;
+      if (isNet(e) && hides !== h0 && backs++ < MAX_BACKS) {
+        if (got) onRestart(said);
+        onStatus('Продовжую після паузи…');
+        try { await waitBack(signal); } catch (x) { throw friendly(x); }
+        continue;
+      }
       if (isNet(e) && navigator.onLine !== false && nets < NET.pauses.length) {
         ms = NET.pauses[nets++];
         if (!turns && historyLite) messages = historyLite;

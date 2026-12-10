@@ -40,14 +40,14 @@ function sheet(html, onClose) {
     if (!bg.isConnected || bg.classList.contains('closing')) return;
     bg.classList.add('closing');
     if (sh.style.transform) bg.classList.add('dragged'); // тягнув пальцем — доїжджає вниз із того місця
-    setTimeout(() => bg.remove(), 230);
+    setTimeout(() => { bg.remove(); lateRender(); }, 230);
     onClose && onClose();
   };
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
   sh.querySelector('.x').onclick = close;
   // Закриття свайпом вниз (коли вікно прокручене до самого верху)
   let y0 = null, dy = 0;
-  sh.addEventListener('touchstart', (e) => { y0 = sh.scrollTop <= 0 ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
+  sh.addEventListener('touchstart', (e) => { y0 = sh.scrollTop <= 0 && !e.target.closest('textarea,input') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
   sh.addEventListener('touchmove', (e) => {
     if (y0 === null) return;
     dy = e.touches[0].clientY - y0;
@@ -80,6 +80,74 @@ function pickFiles({ multiple = false, capture = false, accept = 'image/*' } = {
 }
 
 // Кнопка «Зупинити» для довгих запитів до Макса
+// ---------- Робота Макса не губиться ----------
+// Хмара не перемальовує екран, поки Макс думає або відкрите вікно; зробимо це, щойно все закриється
+let renderLater = false;
+function lateRender() {
+  if (!renderLater || chatBusy || ai.busy() || document.querySelector('.sheet-bg:not(.closing)')) return;
+  if (/INPUT|TEXTAREA/.test(document.activeElement?.tagName || '')) return;
+  if (state.tab === 'chat' && window.innerHeight + window.scrollY < document.documentElement.scrollHeight - 80) return; // читаєш старі повідомлення — не смикаємо
+  renderLater = false;
+  const y = window.scrollY;
+  render();
+  if (state.tab !== 'chat') setTimeout(() => window.scrollTo(0, y), 60);
+}
+// Телефон не гасне, поки Макс працює
+let wake = null;
+async function keepAwake() {
+  try {
+    if (ai.busy() && !document.hidden) { if (!wake || wake.released) wake = await navigator.wakeLock?.request('screen'); if (!ai.busy()) { await wake?.release(); wake = null; } }
+    else if (wake) { const w = wake; wake = null; await w.release(); }
+  } catch { wake = null; }
+}
+window.addEventListener('fitly-busy', () => { cloud.holdSync(chatBusy || ai.busy()); keepAwake(); if (!ai.busy()) setTimeout(lateRender, 1500); });
+document.addEventListener('visibilitychange', keepAwake);
+window.addEventListener('fitly-resume', () => toast('Макс продовжує роботу — нічого натискати не треба'));
+
+// Завдання записане на телефоні, поки виконується. Якщо iPhone повністю закрив згорнуту програму —
+// після відкриття вона сама продовжить (одне останнє завдання, не старіше 40 хвилин).
+const JOB = 'hero_job', JOB_LOCK = 'fitly-job';
+let jobTries = 0;
+async function job(kind, data, fn) {
+  const id = uid();
+  await kv.set(JOB, { id, kind, data, at: Date.now(), tries: jobTries });
+  jobTries = 0;
+  const run = async () => {
+    try { return await fn(); }
+    finally { if ((await kv.get(JOB))?.id === id) await kv.set(JOB, null); }
+  };
+  return navigator.locks ? navigator.locks.request(JOB_LOCK, { mode: 'shared' }, run) : run();
+}
+async function resumeJob() {
+  const j = await kv.get(JOB);
+  if (!j) return false;
+  // Те саме завдання ще йде в іншій вкладці — не дублюємо
+  if (navigator.locks && (await navigator.locks.query()).held.some((l) => l.name === JOB_LOCK)) return false;
+  await kv.set(JOB, null);
+  if (Date.now() - j.at > 40 * 60e3 || j.tries >= 2 || !RESUME[j.kind] || !ai.getKey()) return false;
+  jobTries = (j.tries || 0) + 1;
+  toast('Продовжую те, що Макс не встиг доробити');
+  RESUME[j.kind](j.data || {}).catch((e) => console.warn(e)); // далі працює саме, старт програми не чекає
+  return true;
+}
+const goTab = async (tab, shopTab) => { state.tab = tab; if (shopTab) state.shopTab = shopTab; render(); await new Promise((r) => setTimeout(r, 400)); };
+const RESUME = {
+  chat: async () => { await goTab('chat'); await retryChat(); },
+  outfits: async (d) => {
+    if (d.forDate !== dayDate(d.off)) return;
+    Object.assign(state, { dayOff: d.off, dayOffManual: true, dayType: d.dayType, showSugg: true });
+    generateOutfits(d);
+    await goTab('today');
+  },
+  shopEval: async (d) => { shopPhotos = d.photos || []; state.shopUrl = d.url || ''; await goTab('shop', 'shop'); await shopEvaluate(d.price, d.note, d.url); },
+  store: async () => { await goTab('shop', 'shop'); await storeSheet(true); },
+  nextBuy: async (d) => { await goTab('shop', 'shop'); await nextBuySheet(d); },
+  findLook: async (d) => { await goTab('shop', 'shop'); await findLookSheet(d.saveMode, d); },
+  pick: async (d) => { await goTab('shop', 'shop'); pickerSheet(d.kind, d); },
+  trip: async (d) => { await goTab('today'); await tripsSheet(d); },
+  styleGap: async (d) => { await goTab('shop', 'shop'); await styleGapSheet(d.style, d); },
+};
+
 function stopper() {
   const ac = new AbortController();
   return {
@@ -435,6 +503,43 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'ArrowLeft') outfitKeys(-1);
 });
 
+// Підбір outfits іде окремо від екрана: можна перейти в іншу вкладку чи згорнути програму — не збивається
+let gen = null;
+async function generateOutfits({ off, dayType, forDate, note }) {
+  if (gen) return;
+  const key = `outfits_${forDate}_${dayType}`;
+  const st = stopper();
+  const me = gen = { key, st };
+  let fail = null;
+  try {
+    const data = await job('outfits', { off, dayType, forDate, note }, async () => {
+      if (!state.weather) try { state.place = await geocode(state.profile.city || 'Львів'); state.weather = await getWeather(state.place); } catch { /* без погоди */ }
+      const diary = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
+      const recent = diary.map((d) => `${d.date}: ${d.ids.map((id) => itemById(id)?.name).filter(Boolean).join(', ')}`).join('; ');
+      const chal = await kv.get('challenge');
+      return ai.dailyOutfits({
+        note, mine: await myOutfitsText(), feedback: await feedbackText(),
+        withBag: false, // сумку поки не носить
+        signal: st.signal,
+        challenge: chal && chal.until >= today() ? chal.text : '',
+        profile: state.profile, items: state.items,
+        weather: state.weather ? (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
+        dayType: (off ? 'ЗАВТРА — ' : '') + dayType, walkMin: state.profile.walkMin, recent,
+      });
+    });
+    data.note = note;
+    await kv.set(key, data);
+    state.outfitIdx = 0;
+  } catch (e) { fail = e; }
+  if (gen === me) gen = null;
+  const here = state.tab === 'today' && dayDate(state.dayOff) === forDate && state.dayType === dayType;
+  if (!fail) { if (here) renderOutfits(); else toast('Outfits готові — дивись «Сьогодні»'); return; }
+  if (here && $('#outfits')) {
+    $('#outfits').innerHTML = `${stoppedBox(fail)}<button class="btn full" style="margin-top:10px" id="gen2">${fail.message === 'Зупинено' ? 'Підібрати outfits' : 'Спробувати ще'}</button>`;
+    $('#gen2').onclick = () => renderOutfits(true);
+  } else if (fail.message !== 'Зупинено') toast(fail.message);
+}
+
 async function renderOutfits(force = false) {
   const box = $('#outfits');
   if (!box) return;
@@ -446,7 +551,6 @@ async function renderOutfits(force = false) {
   }
   const off = state.dayOff;
   const forDate = dayDate(off);
-  const withBag = false; // сумку поки не носить — галочку прибрано з головної (повернемо, коли з'явиться сумка)
   const key = `outfits_${forDate}_${state.dayType}`;
   const noteKey = `hero_note_${forDate}`; // коментар на день
   let note = (await kv.get(noteKey)) || '';
@@ -458,6 +562,11 @@ async function renderOutfits(force = false) {
     await db.put('diary', chosen);
   }
   if (chosen && !state.showSugg && !force) return renderChosen(box, chosen, off, forDate);
+  if (gen?.key === key) {
+    box.innerHTML = `<div class="card">${loading('Макс складає outfits…')}<div class="sub" style="text-align:center">Можна перейти в іншу вкладку чи згорнути програму — не зіб'ється</div>${gen.st.html}</div>`;
+    gen.st.bind(box);
+    return;
+  }
   let data = force ? null : await kv.get(key);
   if (!data) {
     box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen2">← Мій обраний outfit</button>' : ''}<div class="card"><label class="f" style="margin-top:0" for="dayNote">Що плануєш ${off ? 'завтра' : 'сьогодні'}? (необов'язково)</label>
@@ -466,32 +575,7 @@ async function renderOutfits(force = false) {
       <div class="sub" style="margin-top:8px;text-align:center">Макс відштовхнеться від твого коментаря, погоди й типу дня</div></div>`;
     $('#dayNote').oninput = (e) => { note = e.target.value; kv.set(noteKey, note); };
     $('#backChosen2') && ($('#backChosen2').onclick = () => { state.showSugg = false; renderOutfits(); });
-    $('#gen').onclick = async () => {
-      const st = stopper();
-      box.innerHTML = `<div class="card">${loading('Макс складає outfits…')}${st.html}</div>`;
-      st.bind(box);
-      try {
-        const diary = (await db.all('diary')).sort((a, b) => (a.date < b.date ? 1 : -1)).slice(0, 5);
-        const recent = diary.map((d) => `${d.date}: ${d.ids.map((id) => itemById(id)?.name).filter(Boolean).join(', ')}`).join('; ');
-        const chal = await kv.get('challenge');
-        data = await ai.dailyOutfits({
-          note: note.trim(), mine: await myOutfitsText(), feedback: await feedbackText(),
-          withBag,
-          signal: st.signal,
-          challenge: chal && chal.until >= today() ? chal.text : '',
-          profile: state.profile, items: state.items,
-          weather: state.weather ? (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
-          dayType: (off ? 'ЗАВТРА — ' : '') + state.dayType, walkMin: state.profile.walkMin, recent,
-        });
-        data.note = note.trim();
-        await kv.set(key, data);
-        state.outfitIdx = 0;
-        renderOutfits();
-      } catch (e) {
-        box.innerHTML = `${stoppedBox(e)}<button class="btn full" style="margin-top:10px" id="gen2">${e.message === 'Зупинено' ? 'Підібрати outfits' : 'Спробувати ще'}</button>`;
-        $('#gen2').onclick = () => renderOutfits(true);
-      }
-    };
+    $('#gen').onclick = () => { generateOutfits({ off, dayType: state.dayType, forDate, note: note.trim() }); renderOutfits(); };
     return;
   }
   const outs = data.outfits || [];
@@ -599,7 +683,7 @@ async function diarySheet() {
 }
 
 // ---------- Валіза ----------
-async function tripsSheet() {
+async function tripsSheet(auto = null) {
   const trips = (await kv.get('trips')) || [];
   const d0 = today();
   const s = sheet(`<div class="h" style="margin-top:0">Зібрати валізу</div>
@@ -627,13 +711,17 @@ async function tripsSheet() {
       const forecast = await tripForecast(place, from, to).catch(() => null);
       const days = Math.round((new Date(to) - new Date(from)) / 864e5) + 1;
       const trip = { city: place.name, from, to, days, purpose: $('#tPurpose', s.el).value.trim(), bag: $('#tBag', s.el).value };
-      const r = await ai.packTrip({ signal: st.signal, profile: state.profile, items: state.items, trip, weather: forecast });
+      const r = await job('trip', { city, from, to, purpose: trip.purpose, bag: trip.bag }, () => ai.packTrip({ signal: st.signal, profile: state.profile, items: state.items, trip, weather: forecast }));
       const saved = { ...trip, forecast, r, packed: [] };
       const all = [saved, ...((await kv.get('trips')) || [])].slice(0, 20);
       await kv.set('trips', all);
       showTrip(saved, 0, box);
     } catch (e) { box.innerHTML = `<div class="card">${errBox(e)}</div>`; }
   };
+  if (auto) {
+    [['tCity', auto.city], ['tFrom', auto.from], ['tTo', auto.to], ['tPurpose', auto.purpose], ['tBag', auto.bag]].forEach(([id, v]) => { if (v) $('#' + id, s.el).value = v; });
+    $('#tGo', s.el).click();
+  }
 }
 
 function showTrip(t, idx, box) {
@@ -912,7 +1000,9 @@ function viewWardrobe() {
     ${items.some((i) => kindOf(i.category) === 'care') || state.filter === 'Доглядова косметика' ? `<div class="card"><div class="between"><div><b>Мій догляд</b><div class="sub" style="font-size:12.5px">Що з косметики потрібно, як користуватись і що купити</div></div><button class="btn sm" id="careAn">Аналіз Макса</button></div></div>` : ''}
     ${state.filter !== 'Усе' && state.filter !== 'Доглядова косметика' && shown.length ? `<div class="card"><div class="between"><div><b>Ревізія: ${esc(state.filter)}</b><div class="sub" style="font-size:12.5px">Лише цей відділ: що докупити, що зайве, що замінити</div></div><button class="btn sm pri" id="auditCat">Зробити ревізію</button></div></div>` : ''}
     ${items.length >= 5 ? `<div class="card"><div class="between"><b>Ревізія всього гардероба</b><button class="btn sm" id="audit">Запитати Макса</button></div>
-      <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>` : ''}`;
+      <div class="sub" style="margin-top:6px">Чого бракує, що давно не носив, що прибрати на сезон</div></div>
+      <div class="card"><div class="between"><b>Чого бракує для стилю</b><button class="btn sm" id="gapW">Вибрати стиль</button></div>
+      <div class="sub" style="margin-top:6px">Напр. old money: що вже пасує, чого не вистачає саме для нього</div></div>` : ''}`;
   bindWardSeg();
   $('#perfSeg') && ($('#perfSeg').onclick = (e) => { const b = e.target.closest('[data-p]'); if (b) { state.perfTab = b.dataset.p; viewWardrobe(); } });
   $('#addSmp') && ($('#addSmp').onclick = () => addSampleFlow());
@@ -938,6 +1028,7 @@ function viewWardrobe() {
     openChatWith(`Зроби ревізію ТІЛЬКИ відділу «${cat}» мого гардероба (${list.length} шт.): ${lines}.
 1) Що в цьому відділі добре і що з чим я найкраще ношу. 2) Чого саме в цьому відділі бракує під мій стиль, сезони й інші речі гардероба — 2-4 конкретні речі (колір, крій/посадка, тканина) з посиланнями, де є мій розмір і довжина. 3) Що тут зайве — дублі, зношене, не сидить, давно не ношу — і що з цим зробити (носити інакше, віддати, продати); речі з ♥ не чіпай. 4) Чи все правильно зберігаю й доглядаю. Коротко, по пунктах.`);
   });
+  $('#gapW') && ($('#gapW').onclick = () => styleGapSheet());
   $('#audit') && ($('#audit').onclick = () => {
     const stale = state.items.filter((i) => !i.lastWorn || (Date.now() - new Date(i.lastWorn)) / 864e5 > 60).map((i) => i.name);
     openChatWith(`Зроби ревізію мого гардероба: чого бракує (які 3-5 речей дадуть найбільше нових outfits), що варто продати/віддати, що прибрати чи дістати під цей сезон. Давно не вдягав (60+ днів або ніколи): ${stale.join(', ') || 'нема'}.`);
@@ -1626,6 +1717,7 @@ async function viewShop() {
       <div class="btns"><button class="btn" id="clr">Очистити</button><button class="btn pri" id="eval">Оцінити</button></div>
     </div>
     <div id="res"></div>
+    <button class="stile" id="gapTile" style="width:100%;min-height:0;margin-top:10px"><b>Чого бракує для стилю</b><span>обери стиль, напр. old money — Макс скаже, яких речей для нього не вистачає, і знайде їх</span></button>
     <div class="stiles">
       ${tile('nextBuy', I.spark, 'Що купити зараз', 'найпотрібніша річ')}
       ${tile('findLook', I.copy, 'Повторити outfit', 'зі скріну TikTok')}
@@ -1653,15 +1745,17 @@ async function viewShop() {
   $('#searchTile').onclick = () => { toggle('searchCard', 'searchOpen'); if (state.searchOpen) setTimeout(() => $('#q')?.focus(), 300); };
   $('#wishTile').onclick = () => { state.shopTab = 'wish'; window.scrollTo(0, 0); viewShop(); };
   $('#pick').onclick = shopPick;
-  $('#clr').onclick = () => { shopPhotos = []; state.shopUrl = ''; state.evalOpen = false; viewShop(); };
+  $('#clr').onclick = () => { shopPhotos = []; state.shopUrl = ''; state.evalOpen = false; state.evalRes = null; viewShop(); };
   $('#shopUrl').oninput = (e) => { state.shopUrl = e.target.value.trim(); };
   $('#findLook').onclick = () => findLookSheet();
   $('#nextBuy').onclick = () => nextBuySheet();
+  $('#gapTile').onclick = () => styleGapSheet();
   $('#eval').onclick = () => {
     const url = ($('#shopUrl').value || '').trim();
     if (!shopPhotos.length && !/^https?:\/\//.test(url)) return toast('Додай фото речі або встав посилання');
     shopEvaluate($('#price').value, $('#note').value, url);
   };
+  drawEval();
   renderBudget();
   bindShopSeg();
   m.querySelectorAll('[data-pick-kind]').forEach((b) => (b.onclick = () => pickerSheet(b.dataset.pickKind)));
@@ -1837,7 +1931,7 @@ async function addMatchToWish(mt, fallbackName) {
   await kv.set('wishlist', list);
 }
 
-async function nextBuySheet() {
+async function nextBuySheet(auto = null) {
   const s = sheet(`<div class="h" style="margin-top:0">Що купити зараз</div>
     <div class="sub">Макс подивиться на твій гардероб, сезон і стиль і знайде найпотрібнішу річ — там, де є твій розмір</div>
     <div id="nbStores"></div>
@@ -1852,7 +1946,8 @@ async function nextBuySheet() {
     try {
       const month = new Date().getMonth();
       const season = [11, 0, 1].includes(month) ? 'зима' : [2, 3, 4].includes(month) ? 'весна' : [5, 6, 7].includes(month) ? 'літо' : 'осінь';
-      const r = await ai.nextBuy({ signal: st.signal, profile: state.profile, items: state.items, stores: (await kv.get('favStores')) || [], budget: $('#nbBudget', s.el).value.trim(), season });
+      const budget = $('#nbBudget', s.el).value.trim(), stores = (await kv.get('favStores')) || [];
+      const r = await job('nextBuy', { budget }, () => ai.nextBuy({ signal: st.signal, profile: state.profile, items: state.items, stores, budget, season }));
       const picks = Array.isArray(r.picks) ? r.picks : [];
       res.innerHTML = picks.map((p, a) => `<div class="card"><b>${a + 1}. ${esc(p.what)}</b>
           <div class="sub" style="color:var(--ink);margin-top:4px">${esc(p.why || '')}</div>
@@ -1866,6 +1961,102 @@ async function nextBuySheet() {
       }));
     } catch (e) { res.innerHTML = stoppedBox(e); }
   };
+  if (auto) { $('#nbBudget', s.el).value = auto.budget || ''; $('#nbGo', s.el).click(); }
+}
+
+// ---------- Чого бракує для конкретного стилю ----------
+// Аналіз — швидкий, без інтернету; магазини шукаємо окремо для тієї речі, яку вибереш. Результат зберігається для кожного стилю.
+const GAPS = 'styleGaps';
+async function styleGapSheet(style = '', auto = null) {
+  const all = async () => (await kv.get(GAPS)) || {};
+  const saved = await all();
+  const names = [...new Set([...Object.keys(saved), ...STYLES])];
+  let run = null;
+  const s = sheet(`<div class="h" style="margin-top:0">Чого бракує для стилю</div>
+    <div class="sub">Обери стиль — Макс порівняє з ним твій гардероб і скаже, яких речей не вистачає саме для нього</div>
+    <div class="chips" id="sgaSt" style="flex-wrap:wrap">${names.map((n) => `<button type="button" class="chip" data-st="${esc(n)}">${esc(n)}${saved[n] ? ' ✓' : ''}</button>`).join('')}</div>
+    <label class="f" for="sgaOwn">Або свій (необов'язково)</label><input id="sgaOwn" placeholder="Напр.: як у Девіда Бекхема, італійський літній">
+    <label class="f" for="sgaBud">Бюджет за річ (необов'язково)</label><input id="sgaBud" placeholder="до 2500 грн">
+    <button class="btn pri full" style="margin-top:12px" id="sgaGo">Чого мені бракує?</button><div id="sgaRes"></div>`);
+  const res = $('#sgaRes', s.el), own = $('#sgaOwn', s.el);
+  const mark = () => s.el.querySelectorAll('[data-st]').forEach((b) => b.classList.toggle('on', b.dataset.st === style));
+  const put = async (name, g) => { const a = await all(); a[name] = g; await kv.set(GAPS, a); };
+  const show = (name, g) => {
+    const { r } = g;
+    g.done ||= []; g.found ||= {};
+    const pct = Math.max(0, Math.min(100, r.ready));
+    const pics = (ids) => ids.map(itemById).filter(Boolean).map((x) => `<img src="${x.img || NOPHOTO}" alt="${esc(x.name)}" title="${esc(x.name)}">`).join('');
+    res.innerHTML = `<div class="card"><div class="between"><b>${esc(name)}</b><span class="sub">готовий на ${pct}%</span></div>${progressBar(pct)}
+        <div style="margin-top:8px">${esc(r.summary)}</div><div class="sub" style="margin-top:6px">Аналіз від ${esc(g.date)}</div></div>
+      <div class="h2">Чого бракує</div>
+      ${r.need.map((n, i) => { const done = g.done.includes(i); return `<div class="card" style="${done ? 'opacity:.6' : ''}"><div class="between"><b>${done ? '✓ ' : ''}${i + 1}. ${esc(n.what)}</b><span class="sub ${n.priority === 'Спершу' ? 'bd' : n.priority === 'Потім' ? 'wr' : ''}" style="flex:none">${esc(n.priority)}</span></div>
+        <div style="margin-top:4px;font-size:14px">${esc(n.spec)}</div><div class="sub" style="margin-top:4px">${esc(n.why)}</div>
+        ${n.size ? `<div class="sub" style="margin-top:4px"><b>Твій розмір:</b> ${esc(n.size)}</div>` : ''}
+        ${n.wear_ids.length ? `<div class="sub" style="margin-top:8px">З чим носити</div><div class="outfit" style="margin-top:4px">${pics(n.wear_ids)}</div>` : ''}
+        <div data-fr="${i}">${(g.found[i] || []).map((mt, k) => matchRow(mt, `${i}_${k}`)).join('')}</div>
+        <div class="btns"><button class="btn sm" data-done="${i}">${done ? 'Ще не маю' : 'Вже маю / купив'}</button>${done ? '' : `<button class="btn sm pri" data-find="${i}">${g.found[i] ? 'Шукати ще раз' : 'Знайти, де купити'}</button>`}</div></div>`; }).join('')
+        || '<div class="card sub">Усе головне для цього стилю в тебе вже є</div>'}
+      ${r.have.length ? `<div class="h2">Що вже пасує</div><div class="card">${r.have.map((h) => { const x = itemById(h.id); return x ? `<div class="row" style="gap:10px;padding:6px 0"><img src="${x.img || NOPHOTO}" alt="" style="width:44px;height:44px;object-fit:contain;background:#fff;border-radius:8px;flex:none"><div><div style="font-size:14px">${esc(x.name)}</div><div class="sub" style="font-size:12px">${esc(h.why)}</div></div></div>` : ''; }).join('')}</div>` : ''}
+      ${r.outfits.length ? `<div class="h2">Можеш вдягнути вже зараз</div>${r.outfits.map((o, i) => `<div class="card"><b>${esc(o.title)}</b><div class="outfit">${pics(o.item_ids)}</div><button class="btn sm full" style="margin-top:8px" data-keep="${i}">♡ Зберегти в «Мої outfits»</button></div>`).join('')}` : ''}
+      ${r.avoid ? `<div class="card"><b>Що ламає цей стиль</b><div class="sub" style="margin-top:4px;color:var(--ink)">${esc(r.avoid)}</div></div>` : ''}
+      ${r.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.tip)}</div></div>` : ''}`;
+    res.querySelectorAll('[data-done]').forEach((b) => (b.onclick = async () => { const i = +b.dataset.done; g.done = g.done.includes(i) ? g.done.filter((x) => x !== i) : [...g.done, i]; await put(name, g); show(name, g); }));
+    res.querySelectorAll('[data-keep]').forEach((b) => (b.onclick = async () => {
+      const o = r.outfits[+b.dataset.keep], list = await myOutfits(), k = [...o.item_ids].sort().join();
+      if (!list.some((m) => [...m.ids].sort().join() === k)) await kv.set('myOutfits', [{ id: uid(), date: today(), title: o.title, ids: o.item_ids, byMax: true }, ...list]);
+      b.textContent = '✓ Є в «Моїх outfits»'; b.disabled = true;
+    }));
+    res.querySelectorAll('[data-wish]').forEach((b) => (b.onclick = async () => { const [i, k] = b.dataset.wish.split('_').map(Number); await addMatchToWish(g.found[i][k], r.need[i].what); b.textContent = '✓ У бажаному'; b.disabled = true; }));
+    res.querySelectorAll('[data-find]').forEach((b) => (b.onclick = () => find(name, g, +b.dataset.find)));
+  };
+  const find = async (name, g, i) => {
+    if (run) return toast('Макс ще шукає попередню річ');
+    const st = run = stopper();
+    const slot = res.querySelector(`[data-fr="${i}"]`);
+    slot.innerHTML = `${loading('Макс шукає й перевіряє твій розмір…')}${st.html}`;
+    st.bind(slot);
+    try {
+      const stores = (await kv.get('favStores')) || [];
+      const m = await job('styleGap', { style: name, find: i, budget: $('#sgaBud', s.el).value.trim() }, () => ai.findPiece({ signal: st.signal, profile: state.profile, items: state.items, piece: g.r.need[i], style: name, stores, budget: $('#sgaBud', s.el).value.trim() }));
+      run = null;
+      if (!m.length) { slot.innerHTML = '<div class="sub" style="margin-top:6px">Твого розміру в наявності не знайшлось</div>'; return; }
+      g.found[i] = m; await put(name, g);
+      if (style === name) show(name, g);
+    } catch (e) { run = null; slot.innerHTML = e.message === 'Зупинено' ? '' : errBox(e); }
+  };
+  const pick = async (name) => {
+    if (run) return toast('Макс ще працює — зачекай або зупини');
+    style = name; mark();
+    const g = (await all())[name];
+    $('#sgaGo', s.el).textContent = g ? 'Порівняти ще раз' : 'Чого мені бракує?';
+    if (g) { show(name, g); if (!auto) res.scrollIntoView({ behavior: 'smooth', block: 'start' }); } else res.innerHTML = '';
+  };
+  $('#sgaSt', s.el).onclick = (e) => { const b = e.target.closest('[data-st]'); if (b) { own.value = ''; pick(b.dataset.st); } };
+  own.oninput = () => { style = own.value.trim(); mark(); $('#sgaGo', s.el).textContent = 'Чого мені бракує?'; };
+  const go = async () => {
+    if (run) return toast('Макс ще працює — зачекай або зупини');
+    if (!style) return toast('Спершу обери стиль');
+    if (state.items.length < 3) return toast('Додай хоча б кілька речей у гардероб');
+    const name = style, st = run = stopper(), budget = $('#sgaBud', s.el).value.trim();
+    res.innerHTML = `<div class="card">${loading(`Макс порівнює гардероб зі стилем «${name}»…`)}<div class="sub" style="text-align:center">До хвилини. Можна згорнути програму — не зіб'ється</div>${st.html}</div>`;
+    st.bind(res);
+    res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    try {
+      const r = await job('styleGap', { style: name, budget }, () => ai.styleGap({ signal: st.signal, profile: state.profile, items: state.items, style: name, budget }));
+      run = null;
+      const g = { date: today(), r, done: [], found: {} };
+      await put(name, g);
+      show(name, g);
+      res.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      $('#sgaGo', s.el).textContent = 'Порівняти ще раз';
+    } catch (e) { run = null; res.innerHTML = stoppedBox(e); }
+  };
+  $('#sgaGo', s.el).onclick = go;
+  if (style) { if (!STYLES.includes(style) && !saved[style]) own.value = style; await pick(style); }
+  if (auto) {
+    $('#sgaBud', s.el).value = auto.budget || '';
+    if (auto.find === undefined) go(); else if (saved[style]) find(style, (await all())[style], auto.find);
+  }
 }
 
 // ---------- Бажані outfits (з TikTok тощо): що лишилось купити ----------
@@ -1977,8 +2168,8 @@ async function storeChips(box) {
 }
 
 // ---------- Повторити outfit з фото ----------
-async function findLookSheet(saveMode = false) {
-  let photos = [];
+async function findLookSheet(saveMode = false, auto = null) {
+  let photos = auto?.photos || [];
   const s = sheet(`<div class="h" style="margin-top:0">${saveMode ? 'Додати outfit у Бажане' : 'Повторити outfit'}</div>
     <div class="sub">Кинь скрін outfit або речі — Макс визначить кожну річ і знайде, де купити таку саму</div>
     <button class="btn full" style="margin-top:10px" id="flPick">${I.cam} Вибрати фото</button>
@@ -2002,7 +2193,8 @@ async function findLookSheet(saveMode = false) {
     res.innerHTML = `<div class="card">${loading(stores.length ? `Макс шукає в ${stores.join(', ')}…` : 'Макс визначає речі й шукає в магазинах…')}<div class="sub" style="text-align:center">Це може зайняти 1–2 хвилини</div>${st.html}</div>`;
     st.bind(res);
     try {
-      const r = await ai.findLook({ signal: st.signal, profile: state.profile, items: state.items, photos, stores, note: $('#flNote', s.el).value.trim(), budget: $('#flBudget', s.el).value.trim() });
+      const note = $('#flNote', s.el).value.trim(), budget = $('#flBudget', s.el).value.trim();
+      const r = await job('findLook', { saveMode, photos, note, budget }, () => ai.findLook({ signal: st.signal, profile: state.profile, items: state.items, photos, stores, note, budget }));
       if (!r.items.length) { res.innerHTML = '<div class="card sub">Макс не зміг розпізнати речі на цьому фото. Спробуй інше, де людину видно повністю.</div>'; return; }
       const savedId = saveMode ? await saveWishOutfit(photos[0], r, stores) : null;
       res.innerHTML = r.items.map((it, a) => `<div class="card"><b>${esc(it.what)}</b><div class="sub">${esc(it.details || '')}</div>
@@ -2032,6 +2224,11 @@ async function findLookSheet(saveMode = false) {
       }));
     } catch (e) { res.innerHTML = stoppedBox(e); }
   };
+  if (auto) {
+    $('#flNote', s.el).value = auto.note || ''; $('#flBudget', s.el).value = auto.budget || '';
+    $('#flTh', s.el).innerHTML = photos.map((p) => `<img src="${p}" alt="">`).join('');
+    $('#flGo', s.el).click();
+  }
 }
 
 async function shopPick() {
@@ -2042,22 +2239,34 @@ async function shopPick() {
 }
 
 async function shopEvaluate(price, note, url = '') {
-  const res = $('#res');
+  if (state.evalRun) return toast('Макс ще оцінює попередню річ');
   const st = stopper();
-  res.innerHTML = `<div class="card">${loading('Макс оцінює й шукає дешевше…')}<div class="sub" style="text-align:center">Це може зайняти до хвилини</div>${st.html}</div>`;
-  st.bind(res);
+  const photos = [...shopPhotos];
+  state.evalRes = null;
+  state.evalRun = st;
+  drawEval();
   try {
-    const r = await ai.evaluateShopItem({ signal: st.signal, profile: state.profile, items: state.items, photos: shopPhotos, price, note, url: /^https?:\/\//.test(url) ? url : '' });
-    showShopResult(r, shopPhotos[0], price, shopPhotos.slice(1));
+    const r = await job('shopEval', { photos, price, note, url }, () => ai.evaluateShopItem({ signal: st.signal, profile: state.profile, items: state.items, photos, price, note, url: /^https?:\/\//.test(url) ? url : '' }));
+    state.evalRes = [r, photos[0], price, photos.slice(1)];
+    state.evalRun = null;
+    if ($('#res')) drawEval(); else toast('Оцінка готова — дивись «Шопінг»');
     const hist = (await kv.get('shop_history')) || [];
-    hist.unshift({ date: today(), url, thumb: shopPhotos[0] ? await shrink(shopPhotos[0]) : NOPHOTO, photo: shopPhotos[0] ? await fileToJpeg(await (await fetch(shopPhotos[0])).blob(), 1800, 0.9) : '', price, r });
+    hist.unshift({ date: today(), url, thumb: photos[0] ? await shrink(photos[0]) : NOPHOTO, photo: photos[0] ? await fileToJpeg(await (await fetch(photos[0])).blob(), 1800, 0.9) : '', price, r });
     await kv.set('shop_history', hist.slice(0, 30));
-  } catch (e) { res.innerHTML = stoppedBox(e); }
+  } catch (e) { state.evalRun = null; if ($('#res')) $('#res').innerHTML = stoppedBox(e); else if (e.message !== 'Зупинено') toast(e.message); }
+}
+function drawEval() {
+  const res = $('#res');
+  if (!res) return;
+  if (state.evalRun) {
+    res.innerHTML = `<div class="card">${loading('Макс оцінює й шукає дешевше…')}<div class="sub" style="text-align:center">До хвилини-двох. Можна згорнути програму — не зіб'ється</div>${state.evalRun.html}</div>`;
+    state.evalRun.bind(res);
+  } else if (state.evalRes) showShopResult(...state.evalRes);
 }
 
 // ---------- «Я в магазині»: швидке рішення й порівняння ----------
 const STORE = 'hero_store'; // фото лишаються на телефоні, навіть якщо iPhone закрив програму
-async function storeSheet() {
+async function storeSheet(auto = false) {
   const saved = (await kv.get(STORE)) || {};
   let things = saved.things?.length ? saved.things : [[]];
   let note = saved.note || '', result = saved.result || null, run = null;
@@ -2091,6 +2300,7 @@ async function storeSheet() {
   const go = async () => {
     things = full();
     result = null;
+    await keep();
     run = new AbortController();
     draw();
     $('#sgGo', box).style.display = 'none';
@@ -2099,7 +2309,7 @@ async function storeSheet() {
     $('#sgStop', box).onclick = () => run.abort();
     $('#sgRes', box).scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     try {
-      const r = await ai.quickVerdict({ profile: state.profile, items: state.items, things, note, signal: run.signal });
+      const r = await job('store', {}, () => ai.quickVerdict({ profile: state.profile, items: state.items, things, note, signal: run.signal }));
       r.items = r.items.slice(0, things.length);
       if (!r.items.length) throw new Error('Макс відповів незрозуміло. Спробуй ще раз.');
       result = r;
@@ -2134,6 +2344,7 @@ async function storeSheet() {
     $('#sgNew', box).onclick = () => { things = [[]]; note = ''; result = null; keep(); draw(); s.el.scrollTop = 0; };
   };
   draw();
+  if (auto && full().length && !result) go();
 }
 
 // ---------- Помічник для мірок: крок за кроком ----------
@@ -2386,7 +2597,7 @@ async function notifyUser(title, body, url = './') {
 }
 
 // ---------- Підбір парфумів, годинника, ременя ----------
-function pickerSheet(kind) {
+function pickerSheet(kind, auto = null) {
   const Q = {
     perfume: { title: 'Підібрати парфуми', fields: [
       ['Які аромати тобі подобаються?', 'свіжі, деревні, солодкі, пряні… або назви, які подобались'],
@@ -2426,8 +2637,9 @@ function pickerSheet(kind) {
     res.innerHTML = `<div class="card">${loading('Макс підбирає й шукає ціни…')}<div class="sub" style="text-align:center">До хвилини</div>${st.html}</div>`;
     st.bind(res);
     try {
-      const r = await ai.pickAccessory({ signal: st.signal, kind, answers, profile: state.profile, items: state.items,
-        stores: (await kv.get('favStores')) || [], withBag: !!$('#pqBag', s.el)?.checked });
+      const withBag = !!$('#pqBag', s.el)?.checked, stores = (await kv.get('favStores')) || [];
+      const r = await job('pick', { kind, vals: Q.fields.map((_, i) => $('#pq' + i, s.el).value), withBag },
+        () => ai.pickAccessory({ signal: st.signal, kind, answers, profile: state.profile, items: state.items, stores, withBag }));
       res.innerHTML = `${r.advice ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt=""></div><div><b>Макс:</b> ${esc(r.advice)}</div></div>` : ''}
         ${(r.options || []).map((o) => `<div class="card"><div class="between"><b>${esc(o.name)}</b><span class="sub">${esc(o.price || '')}</span></div>
           ${o.for ? `<div class="sub" style="margin-top:2px;color:var(--ink)">${esc(o.for)}</div>` : ''}
@@ -2436,6 +2648,11 @@ function pickerSheet(kind) {
           ${o.url ? `<a class="sub" href="${esc(o.url)}" target="_blank" rel="noopener" style="display:block;margin-top:6px">Де купити →</a>` : ''}</div>`).join('')}`;
     } catch (e) { res.innerHTML = `<div class="card">${errBox(e)}</div>`; }
   };
+  if (auto) {
+    (auto.vals || []).forEach((v, i) => { $('#pq' + i, s.el).value = v; });
+    if ($('#pqBag', s.el)) $('#pqBag', s.el).checked = !!auto.withBag;
+    $('#pqGo', s.el).click();
+  }
 }
 
 // Швидкі запити до Макса: тренди, подарунок, челендж, фото
@@ -2471,7 +2688,7 @@ async function viewChat() {
     <div class="msgs" id="msgs">${msgs.length ? '' : `<div class="msg st">Привіт! Я Макс, твій стиліст. Питай що завгодно: що вдягнути, що купити, як поєднати, які парфуми взяти. Можеш кинути фото.</div>`}
       ${msgs.map(bubble).join('')}${!chatBusy && msgs[msgs.length - 1]?.role === 'user' ? retryBox('Макс не встиг відповісти на останнє повідомлення.') : ''}${chatBusy ? '<div class="msg st" id="ghost"><span class="spin"></span><span class="sub livest">Макс відповідає…</span></div>' : ''}</div>
     <div class="composer"><button class="round" id="att" aria-label="Фото">${I.clip}</button>
-      <input type="text" id="txt" placeholder="Напиши або скажи…" enterkeyhint="send">
+      <textarea id="txt" rows="1" placeholder="Напиши або скажи…">${esc(localStorage.getItem(DRAFT) || '')}</textarea>
       <button class="round" id="mic" aria-label="Голос">${I.mic}</button><button class="round pri" id="snd" aria-label="Надіслати">${I.send}</button></div>`;
   // Відкриваємо на останньому повідомленні (і ще раз, коли довантажаться фото в повідомленнях)
   const toBottom = () => window.scrollTo(0, document.body.scrollHeight);
@@ -2488,7 +2705,21 @@ async function viewChat() {
     $('#att').style.borderColor = pending.length ? 'var(--ink)' : '';
     if (pending.length) toast(`Фото додано: ${pending.length}`);
   };
+  const grow = () => {
+    const t = $('#txt'), stay = window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 60;
+    $('#mic').style.display = t.value && !rec ? 'none' : ''; // пишеш — поле ширше
+    t.style.height = 'auto';
+    const max = Math.round((window.visualViewport?.height || window.innerHeight) * 0.4);
+    t.style.height = Math.min(t.scrollHeight + 2, max) + 'px';
+    t.style.overflowY = t.scrollHeight + 2 > max ? 'auto' : 'hidden';
+    $('#msgs').style.paddingBottom = $('.composer').offsetHeight + 14 + 'px';
+    if (stay) toBottom();
+    try { localStorage.setItem(DRAFT, t.value); } catch { /* повна пам'ять — не страшно */ }
+  };
+  $('#txt').addEventListener('input', grow);
+  grow();
   const send = () => {
+    if (chatBusy) return toast('Макс ще відповідає…');
     const t = $('#txt').value.trim();
     if (!t && !pending.length) return;
     sendChat(t || 'Що скажеш?', pending);
@@ -2496,7 +2727,10 @@ async function viewChat() {
   };
   $('#snd').onclick = send;
   chatSend = send;
-  $('#txt').onkeydown = (e) => { if (e.key === 'Enter') send(); };
+  // На комп'ютері Enter надсилає (Shift+Enter — новий рядок); на телефоні Enter — новий рядок, надсилає кнопка
+  const touch = matchMedia('(pointer: coarse)').matches;
+  $('#txt').onkeydown = (e) => { if (e.key === 'Enter' && !e.shiftKey && !touch && !e.isComposing) { e.preventDefault(); send(); } };
+  bindCopy($('#msgs'));
   $('#mic').onclick = voice;
   $('#quick').onclick = async (e) => {
     const b = e.target.closest('[data-q]');
@@ -2523,7 +2757,45 @@ function md(t) {
     .replace(/(https?:\/\/[^\s)<]+)/g, '<a href="$1" target="_blank" rel="noopener">$1</a>');
 }
 function bubble(x) {
-  return `<div class="msg ${x.role === 'user' ? 'me' : 'st'}">${(x.imgs || []).map((p) => `<img src="${p}" alt="">`).join('')}${x.role === 'user' ? esc(x.text) : md(x.text)}</div>`;
+  return `<div class="msg ${x.role === 'user' ? 'me' : 'st'}">${(x.imgs || []).map((p) => `<img src="${p}" alt="">`).join('')}${x.role === 'user' ? esc(x.text) : md(x.text) + CP}</div>`;
+}
+const DRAFT = 'fitly_draft'; // недописане повідомлення
+const CP = `<button class="cp" aria-label="Копіювати текст">${I.copy}</button>`;
+
+// ---------- Копіювання з чату ----------
+// Виділяти пальцем просто в розмові на iPhone не можна надійно: палець з'їжджає за край повідомлення — і виділяється вся розмова.
+// Тому текст ОДНОГО повідомлення відкриваємо в окремому полі: виділення за його межі не вийде.
+function copySheet(text) {
+  const s = sheet(`<div class="h" style="margin-top:0">Скопіювати текст</div>
+    <div class="sub">Затисни палець на слові й розтягни виділення — воно не вийде за межі цього повідомлення</div>
+    <textarea id="cpTxt" readonly class="cptext"></textarea>
+    <div class="btns"><button class="btn" id="cpSel">Копіювати виділене</button><button class="btn pri" id="cpAll">Копіювати все</button></div>`);
+  const t = $('#cpTxt', s.el);
+  t.value = text;
+  t.style.height = Math.min(t.scrollHeight + 4, Math.round(window.innerHeight * 0.55)) + 'px';
+  const put = async (x) => {
+    try { await navigator.clipboard.writeText(x); }
+    catch { const a = t.selectionStart, b = t.selectionEnd; t.focus(); if (x === t.value) t.select(); else t.setSelectionRange(a, b); document.execCommand('copy'); }
+    s.close(); toast('Скопійовано');
+  };
+  $('#cpAll', s.el).onclick = () => put(t.value);
+  $('#cpSel', s.el).onclick = () => { const x = t.value.slice(t.selectionStart, t.selectionEnd).trim(); return x ? put(x) : toast('Спершу виділи потрібний шматок тексту'); };
+}
+function bindCopy(box) {
+  const open = (msg) => { const t = msg.innerText.trim(); if (t && !msg.querySelector('.spin')) copySheet(t); };
+  box.addEventListener('click', (e) => { const b = e.target.closest('.cp'); if (b) open(b.closest('.msg')); });
+  // Довге натискання на повідомлення — те саме
+  let timer = null, x = 0, y = 0;
+  const stop = () => { clearTimeout(timer); timer = null; };
+  box.addEventListener('touchstart', (e) => {
+    stop();
+    const msg = e.target.closest('.msg');
+    if (!msg || e.touches.length > 1 || e.target.closest('a,button')) return;
+    x = e.touches[0].clientX; y = e.touches[0].clientY;
+    timer = setTimeout(() => { timer = null; open(msg); }, 450);
+  }, { passive: true });
+  box.addEventListener('touchmove', (e) => { if (Math.hypot(e.touches[0].clientX - x, e.touches[0].clientY - y) > 10) stop(); }, { passive: true });
+  ['touchend', 'touchcancel'].forEach((t) => box.addEventListener(t, stop, { passive: true }));
 }
 
 // Голос. На iPhone вбудоване розпізнавання в програмах з екрана «Додому» працює нестабільно й може зависати,
@@ -2547,7 +2819,7 @@ function voice() {
     rec.continuous = false;
     mic.classList.add('rec');
     const stopTimer = setTimeout(() => rec && rec.stop(), 20000);
-    rec.onresult = (e) => { txt.value = [...e.results].map((x) => x[0].transcript).join(''); };
+    rec.onresult = (e) => { txt.value = [...e.results].map((x) => x[0].transcript).join(''); txt.dispatchEvent(new Event('input')); };
     rec.onerror = (e) => {
       if (e.error === 'not-allowed') toast('Дозволь мікрофон для цього сайту');
       else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Голос не спрацював — спробуй ще раз або напиши');
@@ -2556,6 +2828,7 @@ function voice() {
       clearTimeout(stopTimer);
       mic.classList.remove('rec');
       rec = null;
+      txt.dispatchEvent(new Event('input'));
       if (txt.value.trim()) $('#snd').click();
     };
     rec.start();
@@ -2650,7 +2923,8 @@ async function sendChat(text, imgs) {
     await kv.set(PENDING, imgs);
     await kv.set('chat', msgs);
     $('#retryBox')?.remove();
-    if ($('#txt')) $('#txt').value = '';
+    if ($('#txt')) { $('#txt').value = ''; $('#txt').dispatchEvent(new Event('input')); }
+    localStorage.removeItem(DRAFT);
     $('#msgs')?.insertAdjacentHTML('beforeend', bubble({ role: 'user', text, imgs: thumbs }));
   } finally { chatBusy = false; }
   await answerChat(imgs);
@@ -2715,9 +2989,10 @@ async function answerChat(imgs) {
     if (navigator.onLine === false) throw Object.assign(new Error('Немає інтернету.'), { net: true });
     const small = [];
     for (const p of imgs) small.push(await fileToJpeg(await (await fetch(p)).blob(), 800, 0.7));
-    const final = await ai.chatStream({
+    const context = await chatContext();
+    const final = await job('chat', {}, () => ai.chatStream({
       signal: chatAbort.signal,
-      context: await chatContext(),
+      context,
       profile: state.profile, items: state.items, history: build(imgs), historyLite: imgs.length ? build(small) : null,
       onStatus: setStatus,
       onRestart: (kept) => { out = kept; if (!out) setStatus(status); },
@@ -2728,14 +3003,14 @@ async function answerChat(imgs) {
         live.innerHTML = md(stripTags(out));
         if (follow.on) window.scrollTo(0, document.documentElement.scrollHeight);
       },
-    });
+    }));
     if (final.stop_reason === 'refusal') out = out || 'На це я відповісти не можу.';
     out = final.text || out;
     out = await rememberLikes(out);
     msgs.push({ role: 'assistant', text: out });
     await kv.set('chat', msgs);
     await kv.set(PENDING, []);
-    if (live.isConnected) { live.innerHTML = md(out); live.removeAttribute('id'); }
+    if (live.isConnected) { live.innerHTML = md(out) + CP; live.removeAttribute('id'); }
     else if (state.tab === 'chat') viewChat(); // сторінку перемалювали під час відповіді — показуємо збережене
   } catch (e) {
     if (e.message === 'Зупинено' && out.trim()) {
@@ -2743,7 +3018,7 @@ async function answerChat(imgs) {
       out = stripTags(out);
       msgs.push({ role: 'assistant', text: out + '\n\n(зупинено)' });
       await kv.set('chat', msgs);
-      if (live.isConnected) { live.innerHTML = md(out) + '<div class="sub" style="margin-top:6px">⏹ зупинено</div>'; live.removeAttribute('id'); }
+      if (live.isConnected) { live.innerHTML = md(out) + '<div class="sub" style="margin-top:6px">⏹ зупинено</div>' + CP; live.removeAttribute('id'); }
     } else {
       // Питання й фото лишаються в чаті — можна надіслати ще раз одним натиском
       netFailed = !!e.net;
@@ -2753,7 +3028,7 @@ async function answerChat(imgs) {
       else toast('Макс не відповів — повідомлення збережено в чаті');
     }
   } finally {
-    chatBusy = false; unfollow(); cloud.holdSync(false);
+    chatBusy = false; unfollow(); cloud.holdSync(ai.busy()); setTimeout(lateRender, 1500);
     if (state.tab === 'chat' && $('#snd')) { const b = $('#snd'); b.innerHTML = I.send; b.setAttribute('aria-label', 'Надіслати'); b.onclick = () => chatSend && chatSend(); }
   }
 }
@@ -2976,13 +3251,10 @@ cloud.onSyncStatus(async (st) => {
   const el = $('#cSt'); if (el) el.textContent = cloudStatus;
   if (st.state === 'ok' && st.changed) {
     await loadAll();
-    if (chatBusy) return; // не перебиваємо відповідь Макса
     customMax = (await kv.get('maxAvatar')) || null;
-    // Відкрите вікно могло показувати старі дані — закриваємо, щоб випадково не перезаписати новіші
-    const hadSheet = !!document.querySelector('.sheet-bg:not(.closing)');
-    document.querySelectorAll('.sheet-bg').forEach((x) => x.remove());
-    render();
-    if (hadSheet) toast('Дані з хмари завантажено');
+    // Раніше тут закривались усі вікна й екран перемальовувався — запит до Макса губився, щойно повернешся в програму
+    renderLater = true;
+    lateRender();
   }
 });
 
@@ -3231,8 +3503,9 @@ async function saveShopPhotos() {
   if (new URLSearchParams(location.search).get('tab') === 'wish') { state.tab = 'shop'; state.shopTab = 'wish'; }
   render();
   saveShopPhotos();
+  const resumed = await resumeJob().catch(() => false);
   cloud.startAutoSync();
-  if (new URLSearchParams(location.search).get('morning') === '1' && ai.getKey()) setTimeout(() => $('#gen')?.click(), 1500);
+  if (new URLSearchParams(location.search).get('morning') === '1' && ai.getKey() && !resumed) setTimeout(() => $('#gen')?.click(), 1500);
   setTimeout(() => checkWishlist(true), 4000); // бажане: раз на день, у фоні
   if (!state.profile.name) openProfile();
   else if (!ai.getKey()) setTimeout(() => toast('Додай ключ Claude API у профілі — кружечок угорі'), 800);
@@ -3241,7 +3514,7 @@ async function saveShopPhotos() {
     const t0 = Date.now();
     let touched = false;
     document.addEventListener('pointerdown', () => { touched = true; }, { once: true });
-    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!touched && !chatBusy && !fromMorning && Date.now() - t0 < 15000) location.reload(); });
+    navigator.serviceWorker.addEventListener('controllerchange', () => { if (!touched && !chatBusy && !ai.busy() && !fromMorning && Date.now() - t0 < 15000) location.reload(); });
   }
   if ('serviceWorker' in navigator && location.protocol !== 'file:') navigator.serviceWorker.register('sw.js').catch(() => {});
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', applyTheme);
