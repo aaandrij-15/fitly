@@ -1644,6 +1644,48 @@ async function avaTile() {
   t.classList.add('has3'); $('span', t).textContent = 'я в 3D';
   t.insertAdjacentHTML('beforeend', `<img class="ava3" src="${u}" alt="">`);
 }
+// Річ гардероба → як її показати на 3D-моделі
+const WEAR3 = ['Футболки', 'Сорочки', 'Светри і худі', 'Куртки і пальта', 'Термобілизна', 'Штани і джинси', 'Шорти', 'Кросівки', 'Взуття', 'Спорт'];
+function wear3(it) {
+  const t = `${it.name || ''} ${it.material || ''} ${it.fit || ''}`.toLowerCase(), c = it.category;
+  let kind, zone;
+  if (c === 'Шорти' || (c === 'Спорт' && /шорт/.test(t))) { kind = 'shorts'; zone = 'bottom'; }
+  else if (c === 'Штани і джинси' || (c === 'Спорт' && /штан|брюк|джогер|легінс|лосин/.test(t))) { kind = 'pants'; zone = 'bottom'; }
+  else if (c === 'Кросівки' || c === 'Взуття') { kind = 'shoes'; zone = 'shoes'; }
+  else if (c === 'Куртки і пальта') { kind = /пальто|тренч|парка/.test(t) ? 'coat' : 'jacket'; zone = 'outer'; }
+  else if (c === 'Светри і худі') { kind = /худі|hood|зіп|zip/.test(t) ? 'hoodie' : 'sweater'; zone = 'mid'; }
+  else if (c === 'Сорочки') { kind = 'shirt'; zone = /поло|polo/.test(t) ? 'base' : 'mid'; }
+  else if (c === 'Термобілизна') { if (/штан|кальсон|легінс/.test(t)) { kind = 'pants'; zone = 'bottom'; } else { kind = 'thermal'; zone = 'base'; } }
+  else if (c === 'Футболки' || c === 'Спорт') { kind = /лонг|long|довгим рукав|світшот/.test(t) ? 'long' : 'tee'; zone = 'base'; }
+  else return null;
+  const fit = /oversize|baggy|wide|широк|boxy|relaxed|вільн|jorts|bermuda/.test(t) ? 'loose' : /обтяг|skinny|компрес|muscle|термо/.test(t) || c === 'Термобілизна' ? 'tight' : /slim|притал|tapered/.test(t) ? 'slim' : 'regular';
+  const fabric = kind === 'shoes' ? 'shoe' : /джинс|деним|denim/.test(t) ? 'denim' : /шкір|leather|замш/.test(t) ? 'leather' : /пух|синтеп|утепл|пуховик|puffer/.test(`${t} ${it.insulation || ''}`.toLowerCase()) && zone === 'outer' ? 'puffer'
+    : /в'яз|вяз|вовн|кашемір|трикотаж|knit|фліс/.test(t) || kind === 'sweater' ? 'knit' : /нейлон|поліест|плащ|вітровк|softshell/.test(t) ? 'nylon' : 'cotton';
+  const ins = num(it.inseam), fr = String(it.fitResult || '');
+  return { id: it.id, kind, zone, fit, fabric, inseam: ins >= 50 && ins <= 120 ? ins : 0, short: /коротк/i.test(fr), len: /Короткі/.test(it.shortLen || '') ? 'short' : /Нижче|До коліна/.test(it.shortLen || '') ? 'long' : '', high: /черевик|боти|челс|ugg|чоботи/.test(t), cropped: /кроп|crop|укороч/.test(`${t} ${it.length || ''}`.toLowerCase()) };
+}
+// Колір речі з її фото (без білого фону)
+const colorCache = new Map();
+function itemColor(it) {
+  if (colorCache.has(it.id)) return colorCache.get(it.id);
+  const pr = new Promise((res) => {
+    if (!it.img) return res('#777777');
+    const im = new Image(); im.crossOrigin = 'anonymous';
+    im.onload = () => {
+      try {
+        const c = document.createElement('canvas'); c.width = c.height = 48; const x = c.getContext('2d'); x.drawImage(im, 0, 0, 48, 48);
+        const d = x.getImageData(0, 0, 48, 48).data, px = [];
+        for (let i = 0; i < d.length; i += 4) { const [r, g, b, a] = [d[i], d[i + 1], d[i + 2], d[i + 3]], e = ((i / 4) % 48 - 24) ** 2 + (Math.floor(i / 4 / 48) - 24) ** 2; if (a > 200 && !(r > 232 && g > 232 && b > 232) && e < 380) px.push([r, g, b]); }
+        if (!px.length) return res('#d8d8d8');
+        const k = (n) => px.map((p) => p[n]).sort((a, b) => a - b)[px.length >> 1];
+        res('#' + [k(0), k(1), k(2)].map((v) => v.toString(16).padStart(2, '0')).join(''));
+      } catch { res('#777777'); }
+    };
+    im.onerror = () => res('#777777'); im.src = it.img;
+  });
+  colorCache.set(it.id, pr);
+  return pr;
+}
 async function fittingSheet(tab = '3d') {
   let v = null, alive = true;
   const s = sheet(`<div class="h" style="margin-top:0">Примірка</div>
@@ -1663,7 +1705,7 @@ async function fittingSheet(tab = '3d') {
       <div class="chips" id="st3" style="margin:10px 0 0"><button class="chip on" data-v="full">Уся фігура</button><button class="chip" data-v="head">Обличчя</button><button class="chip" data-a="3.1416">Ззаду</button><button class="chip" data-a="1.5708">Збоку</button></div>
       <div id="m3"></div>
       <div class="btns"><button class="btn" id="m3edit">Змінити мірки</button><button class="btn${me ? '' : ' pri'}" id="m3face">${me ? 'Моє обличчя ✓' : 'Додати моє обличчя'}</button></div>
-      <div class="sub" style="margin-top:8px">Поки що показую саму фігуру. Одяг на 3D-моделі буде наступним кроком; outfit зараз можна подивитися у вкладці «На моєму фото».</div>`;
+      <div class="card" style="margin-top:10px"><div class="between"><b>Одяг на моделі</b><button class="btn sm" id="w3add">+ Вдягнути річ</button></div><div id="w3list"></div><div class="sub" id="w3note" style="margin-top:6px"></div></div>`;
     const stage = $('#stage', box);
     for (const ev of ['touchstart', 'touchmove', 'touchend']) stage.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }); // крутимо модель, а не закриваємо вікно
     $('#m3edit', box).onclick = () => { s.close(); profSection('body', () => { render(); fittingSheet(); }); };
@@ -1674,6 +1716,28 @@ async function fittingSheet(tab = '3d') {
       const view = await showBody(stage, want, { me, angle: 0.35 });
       if (!alive || !stage.isConnected) return view.stop();
       v = view;
+      // Одяг: обраний outfit дня, далі — що вдягне сам
+      const chosen = await db.get('diary', dayDate(state.dayOff));
+      let on = (chosen?.ids || []).map(itemById).filter((x) => x && WEAR3.includes(x.category) && wear3(x));
+      const one = (list) => { const z = {}; for (const x of list) z[wear3(x).zone] = x; return Object.values(z); };
+      on = one(on);
+      const dressNow = async () => {
+        const specs = await Promise.all(on.map(async (x) => ({ ...wear3(x), color: await itemColor(x) })));
+        if (!v || !alive) return;
+        const info = v.dress(specs);
+        $('#w3list', box).innerHTML = on.length ? `<div class="w3">${on.map((x) => `<span class="w3i"><img src="${x.img || NOPHOTO}" alt=""><span>${esc(x.name)}</span><button data-off="${x.id}" aria-label="Зняти">✕</button></span>`).join('')}</div>` : '<div class="sub" style="margin-top:6px">Нічого не вдягнуто. Обери outfit на головній або вдягни речі тут.</div>';
+        const pt = on.find((x) => wear3(x).kind === 'pants'), ip = info.pants;
+        $('#w3note', box).innerHTML = pt && ip ? (ip.guess ? `Штани: у картці «${esc(pt.name)}» немає внутрішнього шва, тому показую звичайну довжину. Поміряй шов і впиши в картку речі — тоді буде видно, чи вони тобі короткі.`
+          : ip.stack ? 'Штани: довші за ногу, внизу збираються складками.' : ip.hemCm > 1 ? `<b>Штани закороткі:</b> низ на ${ip.hemCm} см вище кісточки.` : 'Штани: довжина якраз, до кісточки.') : '';
+        $('#w3list', box).querySelectorAll('[data-off]').forEach((b) => (b.onclick = () => { on = on.filter((x) => x.id !== b.dataset.off); dressNow(); }));
+      };
+      $('#w3add', box).onclick = () => {
+        const pool = state.items.filter((x) => WEAR3.includes(x.category) && wear3(x) && !x.inWash);
+        if (!pool.length) return toast('У гардеробі ще немає одягу');
+        const ps = sheet(`<div class="h" style="margin-top:0">Що вдягнути?</div><div class="grid">${pool.map((x) => `<button class="g${on.includes(x) ? ' picked' : ''}" data-it="${x.id}"><img src="${x.img || NOPHOTO}" alt="" loading="lazy"><div class="cap">${esc(x.name)}</div></button>`).join('')}</div>`);
+        ps.el.querySelectorAll('[data-it]').forEach((b) => (b.onclick = () => { const x = itemById(b.dataset.it); on = one([...on, x]); ps.close(); dressNow(); }));
+      };
+      dressNow();
       $('.st-load', stage)?.remove();
       $('#st3', box).onclick = (e) => {
         const b = e.target.closest('button'); if (!b || !v) return;

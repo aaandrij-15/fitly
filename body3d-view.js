@@ -196,10 +196,166 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
   }
   let result;
   const meshes = [];
+  // ---------- Одяг: оболонка поверх тіла ----------
+  let cur = null, bodyMesh = null, bodyFull = null, shorts = null, wearing = [];
+  const clothes = new THREE.Group(); man.add(clothes);
+  const adj = (() => { const a = Array.from({ length: B.n }, () => new Set()); const q = B.q.body; for (let i = 0; i < q.length; i += 4) for (let j = 0; j < 4; j++) { const x = q[i + j], y = q[i + (j + 1) % 4]; a[x].add(y); a[y].add(x); } return a.map((s) => Uint16Array.from(s)); })();
+  const FAB = {
+    denim: { r: 0.88, c: `float tw=sin((vR.x*1.0+vR.y*1.0+vR.z)*140.)*.5+.5; diffuseColor.rgb*=mix(.96,1.03,tw); diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*1.35+.05,smoothstep(.35,.9,n3(vR*vec3(3.,1.2,3.)))*.35*step(.0,vR.z));` },
+    knit: { r: 0.95, sh: 0.8, c: `float rb=sin(vR.x*95.+vR.z*95.)*.5+.5; diffuseColor.rgb*=mix(.86,1.05,rb)*mix(.94,1.04,n3(vR*30.));` },
+    cotton: { r: 0.9, sh: 0.4, c: `diffuseColor.rgb*=mix(.95,1.04,n3(vR*45.));` },
+    leather: { r: 0.42, cc: 0.35, c: `diffuseColor.rgb*=mix(.9,1.05,n3(vR*20.));` },
+    puffer: { r: 0.5, cc: 0.25, c: `float qb=abs(fract(vR.y*1.15)-.5)*2.; diffuseColor.rgb*=mix(.62,1.05,smoothstep(.0,.35,qb));` },
+    nylon: { r: 0.55, cc: 0.15, c: `diffuseColor.rgb*=mix(.94,1.04,n3(vR*25.));` },
+    shoe: { r: 0.6, cc: 0.2, c: `diffuseColor.rgb=mix(diffuseColor.rgb,sole,1.-smoothstep(.006,.011,vY)); diffuseColor.rgb*=mix(.95,1.03,n3(vR*30.));` },
+  };
+  function clothMat(c) {
+    const f = FAB[c.fabric] || FAB.cotton, m = new THREE.MeshPhysicalMaterial({ color: c.color || '#777', roughness: f.r, sheen: f.sh || 0, sheenRoughness: 0.6, sheenColor: new THREE.Color(c.color || '#777').lerp(new THREE.Color('#fff'), 0.3), clearcoat: f.cc || 0, clearcoatRoughness: 0.5, side: THREE.DoubleSide });
+    const U = { sole: { value: new THREE.Color(c.sole || '#f2f2ee') } };
+    patch(m, f.c, U, '');
+    const o = m.onBeforeCompile;
+    m.onBeforeCompile = (s) => { o(s); s.vertexShader = 'attribute float gy; varying float vY;\n' + s.vertexShader.replace('vR=rp;', 'vR=rp; vY=gy;'); s.fragmentShader = 'varying float vY;\n' + s.fragmentShader; };
+    m.customProgramCacheKey = () => 'cl' + c.fabric;
+    return m;
+  }
+  function dress(list) {
+    wearing = list || [];
+    clothes.children.splice(0).forEach((o) => { o.geometry.dispose(); o.material.dispose(); });
+    if (!cur) return {};
+    const { P, N } = cur, J = P.joints, n = B.sets.body[1], Y = (i) => P[i * 3 + 1];
+    const jy = (k) => J[k][1], hipY = jy('upperleg01.L'), kneeY = jy('lowerleg01.L'), ankY = jy('foot.L'), neckY = jy('neck01');
+    let crY = 9; for (let i = 0; i < n; i++) if (Math.abs(P[i * 3]) < 0.006 && B.part[i] !== 5 && Y(i) > kneeY && Y(i) < hipY) crY = Math.min(crY, Y(i));
+    // довжина по руці від плеча
+    const armT = new Float32Array(n);
+    for (const [pt, s] of [[1, '.L'], [2, '.R']]) {
+      const a = new V3(...J['upperarm01' + s]), b = new V3(...J['lowerarm01' + s]), c = new V3(...J['wrist' + s]), ab = b.clone().sub(a), bc = c.clone().sub(b), lab = ab.length();
+      for (let i = 0; i < n; i++) { if (B.part[i] !== pt) continue; const p = new V3(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]), t1 = p.clone().sub(a).dot(ab) / lab; armT[i] = t1 < lab ? t1 : lab + p.clone().sub(b).dot(bc) / bc.length(); }
+    }
+    const wristT = (() => { const a = new V3(...J['upperarm01.L']), b = new V3(...J['lowerarm01.L']), c = new V3(...J['wrist.L']); return a.distanceTo(b) + b.distanceTo(c); })();
+    const cover = new Uint8Array(n), info = {};
+    const LAYER = { base: 0, mid: 0.007, outer: 0.014, bottom: 0, shoes: 0 };
+    const order = ['bottom', 'shoes', 'base', 'mid', 'outer'];
+    const sorted = [...wearing].sort((a, b) => order.indexOf(a.zone) - order.indexOf(b.zone));
+    let lift = 0;
+    for (const c of sorted) {
+      const loose = c.fit === 'loose' ? 1 : 0, tight = c.fit === 'tight' ? 1 : c.fit === 'slim' ? 0.5 : 0;
+      const inR = new Uint8Array(n), off = new Float32Array(n);
+      let base = { tee: 0.006, long: 0.006, shirt: 0.008, thermal: 0.0025, hoodie: 0.013, sweater: 0.011, jacket: 0.02, coat: 0.022, pants: 0.007, shorts: 0.008, shoes: 0.008 }[c.kind] || 0.008;
+      if (c.fabric === 'puffer') base += 0.016;
+      base = tight ? Math.min(base, 0.0035 + base * 0.2 * (1 - tight)) : base + loose * (c.zone === 'bottom' ? 0.02 : 0.024);
+      if (c.zone === 'shoes') {
+        for (let i = 0; i < n; i++) if ((B.part[i] === 3 || B.part[i] === 4) && Y(i) < ankY + (c.high ? 0.09 : 0.03)) { inR[i] = 1; off[i] = base; }
+        lift = 0.012;
+      } else if (c.zone === 'bottom') {
+        const top = c.waist || hipY + 0.075;
+        let hem;
+        if (c.kind === 'shorts') hem = kneeY + (c.len === 'short' ? 0.14 : c.len === 'long' ? -0.02 : 0.06);
+        else if (c.inseam) { hem = crY - c.inseam / 100; info.pants = { hemCm: Math.round((hem - ankY) * 100), stack: hem < ankY - 0.02 }; }
+        else { hem = ankY + (c.short ? 0.05 : 0.004); info.pants = { guess: true, hemCm: Math.round((hem - ankY) * 100) }; }
+        hem = Math.max(hem, ankY - 0.035); c.hemY = hem; c.topY = top;
+        for (let i = 0; i < n; i++) {
+          const pt = B.part[i], y = Y(i);
+          if ((pt === 0 && y <= top && y < hipY + 0.2) || ((pt === 3 || pt === 4) && y >= hem)) {
+            inR[i] = 1; let o = base;
+            if ((pt === 3 || pt === 4) && loose) o += 0.035 * THREE.MathUtils.smoothstep(kneeY + 0.15 - y, 0, 0.5); // широка штанина донизу
+            off[i] = o;
+          }
+        }
+      } else {
+        let hem = { tee: hipY - 0.065, long: hipY - 0.065, shirt: hipY - 0.1, thermal: hipY - 0.08, hoodie: hipY - 0.055, sweater: hipY - 0.06, jacket: hipY - 0.085, coat: crY - 0.14 }[c.kind] - loose * 0.04 + (c.cropped ? 0.07 : 0);
+        if (c.kind !== "coat") hem = Math.max(hem, crY + 0.06); c.hemY = hem;
+        const sl = { tee: 0.16 + loose * 0.07, shirt: c.short ? 0.16 : wristT + 0.012, thermal: wristT, long: wristT + 0.01, hoodie: wristT + 0.015, sweater: wristT + 0.012, jacket: wristT + 0.025, coat: wristT + 0.025 }[c.kind] ?? wristT;
+        const add = LAYER[c.zone] || 0;
+        for (let i = 0; i < n; i++) {
+          const pt = B.part[i], y = Y(i), z = P[i * 3 + 2], ax = Math.abs(P[i * 3]);
+          const neck = neckY + (z < 0.0 ? 0.004 : -0.012 - 0.03 * Math.max(0, 1 - ax / 0.07) * (c.kind === 'shirt' ? 1.6 : 1)) + (c.kind === 'hoodie' || c.kind === 'jacket' || c.kind === 'coat' ? 0.02 : 0);
+          if ((pt === 0 && y <= neck && y >= hem) || ((pt === 1 || pt === 2) && armT[i] <= sl) || ((pt === 3 || pt === 4) && y >= hem && hem < crY + 0.05) || (pt === 5 && y < neck && (c.kind === 'hoodie' || c.kind === 'jacket' || c.kind === 'coat') && Math.abs(P[i * 3]) < 0.09)) { inR[i] = 1; off[i] = base + add; }
+        }
+      }
+      // обгортка по зрізах: тканина лягає на найвипукліші місця й спадає вниз, а не повторює кожен м'яз
+      const env = (ids, tOf, uv, binW, hang, vs = 2, flat = false) => {
+        if (!ids.length) return;
+        const NA = 40, bins = new Map(), key = (i) => Math.round(tOf(i) / binW);
+        for (const i of ids) { const k = key(i); if (!bins.has(k)) bins.set(k, []); bins.get(k).push(i); }
+        const ks = [...bins.keys()].sort((a, b) => a - b), C = new Map(), R = new Map();
+        for (const k of ks) { const L = bins.get(k); let cu = 0, cv = 0; for (const i of L) { const [u, w] = uv(i); cu += u; cv += w; } C.set(k, [cu / L.length, cv / L.length]); }
+        // центр плавний по висоті
+        const g0 = [0, 0]; for (const k of ks) { g0[0] += C.get(k)[0] / ks.length; g0[1] += C.get(k)[1] / ks.length; }
+        const Cs = new Map(ks.map((k) => { if (flat) return [k, g0]; let su = 0, sv = 0, m = 0; for (let d = -2; d <= 2; d++) if (C.has(k + d)) { su += C.get(k + d)[0]; sv += C.get(k + d)[1]; m++; } return [k, [su / m, sv / m]]; }));
+        for (const k of ks) { const r = new Float32Array(NA), [cu, cv] = Cs.get(k); for (const i of bins.get(k)) { const [u, w] = uv(i), a = Math.atan2(w - cv, u - cu), b = ((Math.round((a / (2 * Math.PI)) * NA) % NA) + NA) % NA; r[b] = Math.max(r[b], Math.hypot(u - cu, w - cv)); } R.set(k, r); }
+        for (const k of ks) { const r = R.get(k), o = new Float32Array(NA); for (let b = 0; b < NA; b++) { let m = 0; for (let d = -2; d <= 2; d++) m = Math.max(m, r[(b + d + NA) % NA]); o[b] = m; } const s = new Float32Array(NA); for (let b = 0; b < NA; b++) s[b] = (o[(b + NA - 1) % NA] + 2 * o[b] + o[(b + 1) % NA]) / 4; R.set(k, s); }
+        { const T = new Map(ks.map((k) => [k, R.get(k).slice()])); for (const k of ks) { const r = R.get(k); for (let d = -vs; d <= vs; d++) if (T.has(k + d)) { const q = T.get(k + d), w = 1 - Math.abs(d) / (vs + 1) * 0.35; for (let b = 0; b < NA; b++) r[b] = Math.max(r[b], q[b] * w); } } }
+        if (hang) hang(ks, R);
+        if (flat) for (let b = 0; b < NA; b++) { // тканина натягується між опуклостями (опукла обгортка по висоті)
+          const pts = ks.map((k) => [k, R.get(k)[b]]), h = [];
+          for (const p of pts) { while (h.length > 1) { const [a, c2] = [h[h.length - 2], h[h.length - 1]]; if ((c2[0] - a[0]) * (p[1] - a[1]) - (c2[1] - a[1]) * (p[0] - a[0]) >= 0) h.pop(); else break; } h.push(p); }
+          let j = 0; for (const k of ks) { while (j < h.length - 2 && h[j + 1][0] < k) j++; const [a, c2] = [h[j], h[Math.min(j + 1, h.length - 1)]], t = c2[0] === a[0] ? 0 : (k - a[0]) / (c2[0] - a[0]); const r = R.get(k); r[b] = Math.max(r[b], a[1] + (c2[1] - a[1]) * t); }
+        }
+        for (const i of ids) {
+          const k = key(i), [cu, cv] = Cs.get(k), [u, w] = uv(i), a = Math.atan2(w - cv, u - cu), r0 = Math.hypot(u - cu, w - cv) || 1e-4, b = ((Math.round((a / (2 * Math.PI)) * NA) % NA) + NA) % NA;
+          const want = R.get(k)[b] + off[i] * 0.8, f = Math.max(0, want - r0);
+          ENV[i * 2] = ((u - cu) / r0) * f; ENV[i * 2 + 1] = ((w - cv) / r0) * f;
+        }
+      };
+      const ENV = new Float32Array(n * 2), envAx = new Uint8Array(n); // 0 — немає, 1 — у площині xz, 2 — у площині xy (взуття)
+      const hangBy = (yTop, k) => (ks, R) => { const kk = Math.round(yTop / 0.012); let ref = null; for (const x of ks) if (Math.abs(x - kk) < 2) ref = R.get(x) || ref; if (!ref) return; for (const x of ks) if (x < kk) { const r = R.get(x); for (let b = 0; b < r.length; b++) r[b] = Math.max(r[b], ref[b] * k); } };
+      if (!tight || c.zone === 'shoes') {
+        const ids = [], legs = [[], []];
+        for (let i = 0; i < n; i++) if (inR[i]) { const pt = B.part[i]; if (pt === 0) ids.push(i); else if (pt === 3 || pt === 4) legs[pt - 3].push(i); }
+        const xz = (i) => [P[i * 3], P[i * 3 + 2]], tY = (i) => P[i * 3 + 1];
+        if (c.zone === 'shoes') {
+          for (const L of legs) { env(L, (i) => P[i * 3 + 2], (i) => [P[i * 3], P[i * 3 + 1]], 0.012); L.forEach((i) => (envAx[i] = 2)); }
+        } else {
+          const chestY = neckY - 0.2, top = c.zone !== 'bottom';
+          env(ids, tY, xz, 0.012, top ? hangBy(chestY, { tee: 0.9, long: 0.9, shirt: 0.9, hoodie: 0.94, sweater: 0.92, jacket: 0.96, coat: 0.97 }[c.kind] + loose * 0.05) : null, 3, true);
+          ids.forEach((i) => (envAx[i] = 1));
+          for (const L of legs) { env(L, tY, xz, 0.012, c.zone === 'bottom' && c.kind === 'pants' ? hangBy(kneeY + (loose ? 0.22 : 0.08), loose ? 1.0 : 0.9) : null, 2, false); L.forEach((i) => (envAx[i] = 1)); }
+        }
+      }
+      // оболонка: зсув по нормалі, згладжений
+      const D = new Float32Array(n * 3);
+      for (let i = 0; i < n; i++) if (inR[i]) {
+        for (let k = 0; k < 3; k++) D[i * 3 + k] = N.array[i * 3 + k] * off[i] * (envAx[i] ? 0.35 : 1);
+        if (envAx[i] === 1) { D[i * 3] += ENV[i * 2]; D[i * 3 + 2] += ENV[i * 2 + 1]; } else if (envAx[i] === 2) { D[i * 3] += ENV[i * 2]; D[i * 3 + 1] += ENV[i * 2 + 1]; }
+      }
+      for (let it = 0; it < (c.zone === "shoes" ? 4 : tight ? 3 : 14); it++) {
+        const E = D.slice();
+        for (let i = 0; i < n; i++) { if (!inR[i]) continue; let sx = 0, sy = 0, sz = 0, m = 0; for (const j of adj[i]) if (inR[j]) { sx += P[j * 3] + D[j * 3]; sy += P[j * 3 + 1] + D[j * 3 + 1]; sz += P[j * 3 + 2] + D[j * 3 + 2]; m++; } if (m) { const sm = envAx[i] ? 0.5 : 0.25; E[i * 3] = D[i * 3] + (sx / m - P[i * 3] - D[i * 3]) * sm; E[i * 3 + 1] = D[i * 3 + 1] + (sy / m - P[i * 3 + 1] - D[i * 3 + 1]) * sm * 0.5; E[i * 3 + 2] = D[i * 3 + 2] + (sz / m - P[i * 3 + 2] - D[i * 3 + 2]) * sm; } }
+        for (let i = 0; i < n; i++) { if (!inR[i]) continue; const d = E[i * 3] * N.array[i * 3] + E[i * 3 + 1] * N.array[i * 3 + 1] + E[i * 3 + 2] * N.array[i * 3 + 2], need = off[i] * 0.7; if (d < need) for (let k = 0; k < 3; k++) E[i * 3 + k] += N.array[i * 3 + k] * (need - d); }
+        D.set(E);
+      }
+      const G = new Float32Array(B.n * 3), gy = new Float32Array(B.n);
+      const edge = new Uint8Array(n); for (let i = 0; i < n; i++) if (inR[i]) for (const j of adj[i]) if (!inR[j]) { edge[i] = 1; break; }
+      for (let i = 0; i < n; i++) {
+        const w = loose * 0.5 + 0.35, f = (Math.sin(r(i, 1) * 9 + Math.sin(r(i, 0) * 6) * 1.5) * 0.5 + 0.5) * off[i] * 0.1 * w * (c.zone === 'shoes' ? 0 : 1);
+        for (let k = 0; k < 3; k++) G[i * 3 + k] = P[i * 3 + k] + D[i * 3 + k] + N.array[i * 3 + k] * f;
+        gy[i] = P[i * 3 + 1];
+        if (edge[i] && c.hemY != null && B.part[i] !== 1 && B.part[i] !== 2 && G[i * 3 + 1] < c.hemY + 0.03) G[i * 3 + 1] = c.hemY - 0.004;
+        if (edge[i] && c.topY != null && B.part[i] === 0 && G[i * 3 + 1] > c.topY - 0.03) G[i * 3 + 1] = c.topY;
+        if (c.zone === 'shoes' && G[i * 3 + 1] < 0.006 && inR[i]) G[i * 3 + 1] = -0.012;
+      }
+      const idx = tris(B.q.body, (...v) => v.every((a) => inR[a]));
+      if (c.zone === 'shoes') for (let i = 0; i < n; i++) if (inR[i]) gy[i] = G[i * 3 + 1];
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(G, 3)); g.setAttribute('rp', new THREE.BufferAttribute(rpV, 3)); g.setAttribute('gy', new THREE.BufferAttribute(gy, 1)); g.setIndex(idx); g.computeVertexNormals();
+      const o = new THREE.Mesh(g, clothMat(c)); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; clothes.add(o);
+      // тіло під річчю ховаємо (крім краю), щоб не просвічувало
+      for (let i = 0; i < n; i++) if (inR[i] && [...adj[i]].every((j) => inR[j])) cover[i] = 1;
+    }
+    man.position.y = lift;
+    if (bodyMesh && bodyFull) {
+      const map = me ? B.uvv : null, src = bodyFull, keep = [];
+      for (let i = 0; i < src.length; i += 3) { const a = src[i], b = src[i + 1], c = src[i + 2], va = map ? map[a] : a, vb = map ? map[b] : b, vc = map ? map[c] : c; if (!(va < n && vb < n && vc < n && cover[va] && cover[vb] && cover[vc])) keep.push(a, b, c); }
+      bodyMesh.geometry.setIndex(keep);
+    }
+    if (shorts) shorts.visible = !wearing.some((c) => c.zone === 'bottom');
+    draw();
+    return info;
+  }
   function build(w, muscle = O.muscle) {
     meshes.splice(0).forEach((m) => { man.remove(m); m.geometry.dispose(); });
     result = fitBody(B, w, muscle);
     const P = pose(B, result.pos), N = smooth(P, B.q.body);
+    cur = { P, N };
     const addM = (g, m, sh = true) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = sh; o.frustumCulled = false; man.add(o); meshes.push(o); return o; };
     if (me) {
       const h = headGeo(P, N), n = B.uvv.length, p = new Float32Array(n * 3), nn = new Float32Array(n * 3), u = new Float32Array(n * 2);
@@ -207,11 +363,11 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
       const y0 = h.oy - 1.0 * h.s, y1 = h.oy - 0.68 * h.s, top = h.oy - 0.5 * h.s;
       for (let i = 0; i < n; i++) if (B.part[B.uvv[i]] === 5 || (Math.abs(p[i * 3]) < 0.16 && p[i * 3 + 1] > y0)) { const w = THREE.MathUtils.smoothstep(p[i * 3 + 1], y0, y1); if (!w) continue; const x = p[i * 3], z = p[i * 3 + 2] - h.cz, r0 = Math.hypot(x, z) || 1e-4, q = 1 + (h.rad(x, p[i * 3 + 2]) * (0.99 - 0.16 * THREE.MathUtils.smoothstep(p[i * 3 + 1], h.oy - 0.65 * h.s, h.oy - 0.56 * h.s)) / r0 - 1) * w; p[i * 3] = x * q; p[i * 3 + 2] = z * q + h.cz; }
       const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.BufferAttribute(p, 3)); bg.setAttribute('normal', new THREE.BufferAttribute(nn, 3)); bg.setAttribute('uv', new THREE.BufferAttribute(u, 2));
-      bg.setIndex(tris(B.uvq, (...v) => v.every((a) => p[a * 3 + 1] < top))); addM(bg, me.skinPhoto); const hh = addM(h.g, me.hmat); hh.renderOrder = 2;
-    } else { const g = geo(bodyIdx, P); g.setAttribute('normal', N); addM(g, skinMat);
+      bodyFull = tris(B.uvq, (...v) => v.every((a) => p[a * 3 + 1] < top)); bg.setIndex(bodyFull); bodyMesh = addM(bg, me.skinPhoto); const hh = addM(h.g, me.hmat); hh.renderOrder = 2;
+    } else { const g = geo(bodyIdx, P); g.setAttribute('normal', N); bodyFull = bodyIdx; bodyMesh = addM(g, skinMat);
     const e = geo(tris(B.q['helper-l-eye']).concat(tris(B.q['helper-r-eye'])), P); e.computeVertexNormals(); addM(e, eyeMat, false); }
     const S = Float32Array.from(P); for (let i = 0; i < S.length; i++) S[i] += (N.array[i] || 0) * 0.004;
-    const sg = geo(tris(B.q.body, (...v) => v.every((a) => (B.part[a] === 0 || B.part[a] === 3 || B.part[a] === 4)) && v.some((a) => r(a, 1) > -10.2) && v.some((a) => r(a, 1) < -6.35)), S); sg.setAttribute('normal', N); addM(sg, shortsMat);
+    const sg = geo(tris(B.q.body, (...v) => v.every((a) => (B.part[a] === 0 || B.part[a] === 3 || B.part[a] === 4)) && v.some((a) => r(a, 1) > -10.2) && v.some((a) => r(a, 1) < -6.35)), S); sg.setAttribute('normal', N); shorts = addM(sg, shortsMat);
     // волосся
     for (let l = 0; l < LAY && hairIdx.length && !me; l++) {
       const t = (l + 1) / LAY, H = Float32Array.from(P);
@@ -224,7 +380,7 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
       }
       const hg = geo(hairIdx, H); hg.setAttribute('normal', N); hg.setAttribute('hm', new THREE.BufferAttribute(hairM, 1)); addM(hg, hairMats[l], l === LAY - 4);
     }
-    draw();
+    if (wearing.length) dress(wearing); else draw();
     return result;
   }
   const ctl = new OrbitControls(cam, renderer.domElement); ctl.enableDamping = true; ctl.enablePan = false; ctl.minDistance = 0.8; ctl.maxDistance = 6; ctl.maxPolarAngle = 1.65; ctl.minPolarAngle = 0.7;
@@ -246,7 +402,7 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
   const size = () => { const w = box.clientWidth, hh = box.clientHeight; if (!w || !hh) return; renderer.setSize(w, hh, false); cam.aspect = w / hh; cam.updateProjectionMatrix(); view(vn); };
   const ro = new ResizeObserver(size); ro.observe(box); size(); build(want);
   return {
-    get result() { return result; }, build, view, look, turn: (a) => { spin = false; man.rotation.y = a; draw(); }, now: () => { cancelAnimationFrame(raf); raf = 0; ctl.update(); light(); renderer.render(scene, cam); },
+    get result() { return result; }, build, view, look, dress, turn: (a) => { spin = false; man.rotation.y = a; draw(); }, now: () => { cancelAnimationFrame(raf); raf = 0; ctl.update(); light(); renderer.render(scene, cam); },
     // портрет для головної
     photo: (w = 240, hh = 300) => {
       const pr = renderer.getPixelRatio(), sz = renderer.getSize(new THREE.Vector2()), k = new THREE.PerspectiveCamera(26, w / hh, 0.05, 30);
