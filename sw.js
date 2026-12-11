@@ -1,6 +1,6 @@
 // Зберігає файли програми, щоб вона відкривалась швидко й без інтернету (гардероб і так лежить на пристрої).
-const CACHE = 'fitly-v92';
-const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'ai.js', 'images.js', 'weather.js', 'tryon.js', 'sync.js', 'max6.jpg', 'icon3.svg', 'manifest.webmanifest'];
+const CACHE = 'fitly-v93';
+const SHELL = ['./', 'index.html', 'style.css', 'app.js', 'db.js', 'ai.js', 'images.js', 'weather.js', 'tryon.js', 'sync.js', 'body3d-view.js', 'body3d-fit.js', 'body3d.bin', 'max6.jpg', 'icon3.svg', 'manifest.webmanifest'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL.map((u) => new Request(u, { cache: 'reload' })))).then(() => self.skipWaiting()));

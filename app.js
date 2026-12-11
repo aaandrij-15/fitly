@@ -298,11 +298,8 @@ async function viewToday() {
   };
   $('#days').onchange = (e) => { state.dayType = e.target.value; state.outfitIdx = 0; viewToday(); };
   $('#goBuy').onclick = () => nextBuySheet();
-  $('#goTry').onclick = () => {
-    const lb = $('#lookBox');
-    if (lb) { lb.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#lookGo')?.click(); }
-    else toast('Спершу обери outfit — тоді Макс покаже його на тобі');
-  };
+  $('#goTry').onclick = () => fittingSheet();
+  avaTile();
 
   try {
     if (!state.weather || state.place?.name !== p.city) {
@@ -1626,6 +1623,119 @@ async function addFromLink() {
       draw();
     } catch (e) { st.innerHTML = errBox(e); }
   };
+}
+
+// ---------- Моє тіло у 3D ----------
+const ME3D = 'hero_me3d', ME3D_CLOUD = 'me3d', AVA3D = 'hero_ava3d'; // hero_ — лише на цьому пристрої; me3d — якщо власник сам дозволив передати на інші свої пристрої
+const myHead = async () => (await kv.get(ME3D)) || (await kv.get(ME3D_CLOUD)) || null;
+// Мірки з профілю: окремі поля + вільний текст («груди 108, талія 88…»)
+function bodyWant(p) {
+  const t = String(p.measurements || '').toLowerCase();
+  const f = (re, lo, hi) => { const m = t.match(new RegExp(`(?:${re})[^\\d\\n,;.]{0,24}(\\d{2,3}(?:[.,]\\d+)?)`)); const v = m ? num(m[1]) : 0; return v >= lo && v <= hi ? v : 0; };
+  const r = (v, lo, hi) => { v = num(v); return v >= lo && v <= hi ? v : 0; };
+  return { height: r(p.height, 140, 220), weight: r(p.weight, 40, 180), inseam: r(p.inseam, 60, 115), belt: r(p.outseam, 80, 140), foot: r(p.footLen, 20, 36),
+    chest: f('груд', 70, 150), waist: f('талі', 55, 150), shoulders: f('плеч', 35, 70), sleeve: f('рукав|рук[аи]', 45, 85), neck: f('ши[яїю]', 28, 55),
+    biceps: f('біцепс|бицепс', 22, 60), hips: f('стегна|бедра|сідниц|таз', 75, 150), thigh: f('стегно|стегн[оа] однієї', 40, 85), calf: f('литк|гомілк', 25, 60) };
+}
+const M3NAME = { height: 'Зріст', inseam: 'Нога по внутр. шву', chest: 'Груди', waist: 'Талія', hips: 'Стегна', shoulders: 'Плечі', sleeve: 'Рукав', neck: 'Шия', biceps: 'Біцепс', thigh: 'Стегно', calf: 'Литка', foot: 'Стопа', weight: 'Вага' };
+async function avaTile() {
+  const t = $('#goTry'), u = await kv.get(AVA3D);
+  if (!t || !u || !t.isConnected || $('.ava3', t)) return;
+  t.classList.add('has3'); $('span', t).textContent = 'я в 3D';
+  t.insertAdjacentHTML('beforeend', `<img class="ava3" src="${u}" alt="">`);
+}
+async function fittingSheet(tab = '3d') {
+  let v = null, alive = true;
+  const s = sheet(`<div class="h" style="margin-top:0">Примірка</div>
+    <div class="seg" id="fitSeg"><button data-t="3d">3D-аватар</button><button data-t="photo">На моєму фото</button></div><div id="fitBox"></div>`, () => { alive = false; v?.stop(); v = null; });
+  const box = $('#fitBox', s.el), p = state.profile;
+  const show3d = async () => {
+    const want = bodyWant(p);
+    if (!want.height) {
+      box.innerHTML = '<div class="card" style="margin-top:10px">Щоб зібрати твою модель, потрібен зріст. Впиши його в Профілі → «Про мене».</div><button class="btn pri full" id="fitH">Вписати зріст</button>';
+      $('#fitH', box).onclick = () => { s.close(); profSection('about', () => render()); };
+      return;
+    }
+    const me = await myHead();
+    if (!alive) return;
+    box.innerHTML = `<div class="stage3" id="stage"><div class="st-load">${loading('Збираю твою модель…')}</div>
+        <span class="st-chip l">${esc(want.height)} см${want.weight ? ` · ${esc(want.weight)} кг` : ''}</span><span class="st-chip r">↻ крути пальцем</span></div>
+      <div class="chips" id="st3" style="margin:10px 0 0"><button class="chip on" data-v="full">Уся фігура</button><button class="chip" data-v="head">Обличчя</button><button class="chip" data-a="3.1416">Ззаду</button><button class="chip" data-a="1.5708">Збоку</button></div>
+      <div id="m3"></div>
+      <div class="btns"><button class="btn" id="m3edit">Змінити мірки</button><button class="btn${me ? '' : ' pri'}" id="m3face">${me ? 'Моє обличчя ✓' : 'Додати моє обличчя'}</button></div>
+      <div class="sub" style="margin-top:8px">Поки що показую саму фігуру. Одяг на 3D-моделі буде наступним кроком; outfit зараз можна подивитися у вкладці «На моєму фото».</div>`;
+    const stage = $('#stage', box);
+    for (const ev of ['touchstart', 'touchmove', 'touchend']) stage.addEventListener(ev, (e) => e.stopPropagation(), { passive: true }); // крутимо модель, а не закриваємо вікно
+    $('#m3edit', box).onclick = () => { s.close(); profSection('body', () => { render(); fittingSheet(); }); };
+    $('#m3face', box).onclick = () => faceSheet(() => { if (alive) draw('3d'); });
+    try {
+      const { showBody } = await import('./body3d-view.js');
+      if (!alive || !stage.isConnected) return;
+      const view = await showBody(stage, want, { me, angle: 0.35 });
+      if (!alive || !stage.isConnected) return view.stop();
+      v = view;
+      $('.st-load', stage)?.remove();
+      $('#st3', box).onclick = (e) => {
+        const b = e.target.closest('button'); if (!b || !v) return;
+        $('#st3', box).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
+        v.look(b.dataset.v || 'full', +(b.dataset.a || 0.35));
+      };
+      const { got, guess } = v.result, own = Object.keys(M3NAME).filter((k) => want[k]), off = own.filter((k) => Math.abs(got[k] - want[k]) > (k === 'weight' ? 5 : 1.5));
+      $('#m3', box).innerHTML = `<div class="card" style="margin-top:10px"><b>Твої мірки на моделі</b><div class="m3">${own.map((k) => `<span>${M3NAME[k]} <b>${esc(want[k])}</b></span>`).join('')}</div>
+        ${guess.length ? `<div class="sub" style="margin-top:6px">Приблизно, бо не поміряно: ${guess.map((k) => M3NAME[k].toLowerCase()).join(', ')}. Впиши в «Інші мірки», напр.: «стегна 100, біцепс 39, шия 41».</div>` : ''}
+        ${off.length ? `<div class="sub" style="margin-top:6px"><b>Перевір:</b> ${off.map((k) => `${M3NAME[k].toLowerCase()} (вписано ${esc(want[k])}, на моделі ${got[k]})`).join(', ')}. Ця мірка не сходиться з іншими.</div>` : ''}</div>`;
+      if (me) { await kv.set(AVA3D, v.photo()); document.querySelector('#goTry .ava3')?.remove(); avaTile(); }
+    } catch (e) {
+      console.error(e);
+      if (alive && stage.isConnected) stage.innerHTML = `<div class="st-load">${errBox(new Error(navigator.onLine ? '3D-модель не відкрилась: ' + (e.message || e) : 'Для першого відкриття 3D-моделі потрібен інтернет'))}</div>`;
+    }
+  };
+  const showPhoto = async () => {
+    const lb = $('#lookBox'), img = lb && $('img', lb)?.src;
+    box.innerHTML = img ? `<img class="preview" src="${img}" alt="" style="aspect-ratio:3/4;object-fit:cover;margin-top:10px"><div class="sub" style="margin-top:6px">Приблизний вигляд: колір і фасон — так, точна посадка й довжина — ні.</div>`
+      : `<div class="card" style="margin-top:10px">${lb ? 'Макс вдягне обраний outfit на твоє фото. Це займе близько хвилини.' : 'Спершу обери outfit на головній — тоді його можна буде побачити на твоєму фото.'}</div>${lb ? '<button class="btn pri full" id="fitGo">Показати цей outfit на мені</button>' : ''}`;
+    if ($('#fitGo', box)) $('#fitGo', box).onclick = () => { s.close(); const l = $('#lookBox'); l?.scrollIntoView({ behavior: 'smooth', block: 'center' }); $('#lookGo')?.click(); };
+  };
+  const draw = (t) => {
+    v?.stop(); v = null;
+    $('#fitSeg', s.el).querySelectorAll('button').forEach((b) => b.classList.toggle('on', b.dataset.t === t));
+    return t === '3d' ? show3d() : showPhoto();
+  };
+  $('#fitSeg', s.el).onclick = (e) => { const b = e.target.closest('[data-t]'); if (b && !b.classList.contains('on')) draw(b.dataset.t); };
+  draw(tab);
+}
+// Файл з обличчям і шкірою: лежить на пристрої; на інші пристрої — лише якщо власник сам натисне
+async function faceSheet(onDone) {
+  const s = sheet('<div id="fc"></div>'), box = $('#fc', s.el);
+  const draw = async () => {
+    const loc = await kv.get(ME3D), cl = await kv.get(ME3D_CLOUD), has = loc || cl;
+    box.innerHTML = `<div class="h" style="margin-top:0">Моє обличчя на моделі</div>
+      <div class="sub">${has ? 'Обличчя, волосся й шкіра додані.' : 'Вибери файл «моя-3d-модель», який зробив Claude з твого відео.'} ${cl ? 'Вони є і в твоїй приватній хмарі FITLY, тому модель однакова на всіх твоїх пристроях.' : 'Файл зберігається лише на цьому пристрої.'}</div>
+      <button class="btn${has ? '' : ' pri'} full" style="margin-top:12px" id="fcPick">${has ? 'Замінити файлом' : 'Вибрати файл'}</button>
+      ${has && cloud.cloudReady() ? `<button class="btn full" style="margin-top:8px" id="fcCloud">${cl ? 'Прибрати з хмари, лишити тут' : 'Показувати й на інших моїх пристроях'}</button>` : ''}
+      ${has ? '<button class="btn full" style="margin-top:8px" id="fcDel">Прибрати моє обличчя</button>' : ''}`;
+    $('#fcPick', box).onclick = async () => {
+      const [f] = await pickFiles({ accept: '.json,application/json,text/plain' });
+      if (!f) return;
+      try {
+        const d = JSON.parse(await f.text());
+        if (!d.fitly3d || !d.pos || !d.skin) return toast('Це не той файл: потрібен «моя-3d-модель»');
+        await kv.set(ME3D, d);
+        if (cl) await kv.set(ME3D_CLOUD, d);
+        toast('Обличчя додано'); s.close(); onDone?.();
+      } catch { toast('Не вдалося прочитати файл'); }
+    };
+    if ($('#fcCloud', box)) $('#fcCloud', box).onclick = async () => {
+      if (cl) { await kv.set(ME3D, cl); await kv.set(ME3D_CLOUD, null); toast('Прибрано з хмари'); } else { await kv.set(ME3D_CLOUD, loc); toast('Готово: з\'явиться на інших пристроях після оновлення даних'); }
+      draw();
+    };
+    if ($('#fcDel', box)) $('#fcDel', box).onclick = async () => {
+      if (!confirm('Прибрати обличчя й шкіру з моделі? Файл можна буде додати знову.')) return;
+      await kv.set(ME3D, null); await kv.set(AVA3D, null); if (cl) await kv.set(ME3D_CLOUD, null);
+      s.close(); onDone?.(); if (state.tab === 'today') render();
+    };
+  };
+  draw();
 }
 
 // ---------- Примірка ----------

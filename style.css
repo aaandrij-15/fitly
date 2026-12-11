@@ -315,3 +315,13 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 .stars{display:flex;gap:4px;margin-top:4px}
 .stars button{font-size:30px;line-height:1;color:var(--line);padding:2px}
 .stars button.on{color:var(--gold,#B8964F)}
+
+/* 3D-примірка */
+.stage3{position:relative;height:min(58vh,560px);margin-top:10px;border-radius:22px;overflow:hidden;background:radial-gradient(circle at 50% 32%,var(--card),var(--chip));touch-action:none}
+.stage3 .st-load{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;padding:20px}
+.st-chip{position:absolute;top:10px;font-size:12px;padding:5px 10px;border-radius:12px;background:var(--card);color:var(--muted);opacity:.92;pointer-events:none;z-index:1}
+.st-chip.l{left:10px}.st-chip.r{right:10px}
+.m3{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:6px;font-size:13px;color:var(--muted)}
+.m3 b{color:var(--ink)}
+.stile.has3{position:relative;overflow:hidden;padding-right:72px}
+.stile .ava3{position:absolute;right:0;bottom:0;height:92px;width:auto;pointer-events:none}
