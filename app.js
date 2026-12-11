@@ -1744,10 +1744,15 @@ async function fittingSheet(tab = '3d') {
         $('#st3', box).querySelectorAll('button').forEach((x) => x.classList.toggle('on', x === b));
         v.look(b.dataset.v || 'full', +(b.dataset.a || 0.35));
       };
+      if (v.result.shaped) {
+        const g = v.result.got, ks = ['chest', 'waist', 'hips', 'biceps', 'thigh', 'inseam'];
+        $('#m3', box).innerHTML = `<div class="card" style="margin-top:10px"><b>Фігура з твоєї картинки</b><div class="sub" style="margin-top:4px">Форму тіла взято з картинки, зріст — з профілю. Так виходять мірки моделі:</div><div class="m3">${ks.map((k) => `<span>${M3NAME[k]} <b>${esc(g[k])}</b></span>`).join('')}</div></div>`;
+      } else {
       const { got, guess } = v.result, own = Object.keys(M3NAME).filter((k) => want[k]), off = own.filter((k) => Math.abs(got[k] - want[k]) > (k === 'weight' ? 5 : 1.5));
       $('#m3', box).innerHTML = `<div class="card" style="margin-top:10px"><b>Твої мірки на моделі</b><div class="m3">${own.map((k) => `<span>${M3NAME[k]} <b>${esc(want[k])}</b></span>`).join('')}</div>
         ${guess.length ? `<div class="sub" style="margin-top:6px">Приблизно, бо не поміряно: ${guess.map((k) => M3NAME[k].toLowerCase()).join(', ')}. Впиши в «Інші мірки», напр.: «стегна 100, біцепс 39, шия 41».</div>` : ''}
         ${off.length ? `<div class="sub" style="margin-top:6px"><b>Перевір:</b> ${off.map((k) => `${M3NAME[k].toLowerCase()} (вписано ${esc(want[k])}, на моделі ${got[k]})`).join(', ')}. Ця мірка не сходиться з іншими.</div>` : ''}</div>`;
+      }
       if (me) { await kv.set(AVA3D, v.photo()); document.querySelector('#goTry .ava3')?.remove(); avaTile(); }
     } catch (e) {
       console.error(e);

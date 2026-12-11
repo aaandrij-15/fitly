@@ -2,7 +2,7 @@
 import * as THREE from 'https://esm.sh/three@0.169.0';
 import { OrbitControls } from 'https://esm.sh/three@0.169.0/examples/jsm/controls/OrbitControls.js';
 import { RoomEnvironment } from 'https://esm.sh/three@0.169.0/examples/jsm/environments/RoomEnvironment.js';
-import { parseBody, fitBody, add, joint } from './body3d-fit.js';
+import { parseBody, fitBody, shapeBody, add, joint } from './body3d-fit.js';
 
 let bodyP = null;
 export const loadBody = () => (bodyP ||= (async () => {
@@ -17,12 +17,12 @@ function pose(B, P) {
   const X = new V3(1, 0, 0), Z = new V3(0, 0, 1);
   for (const s of ['.L', '.R']) {
     const g = s === '.L' ? 1 : -1, ua = J('upperarm01' + s), el = J('lowerarm01' + s), wr = J('wrist' + s);
-    const d = el.clone().sub(ua).normalize(), want = new V3(g * Math.sin(0.2), -Math.cos(0.2), -0.02).normalize();
+    const d = el.clone().sub(ua).normalize(), want = new V3(g * Math.sin(0.36), -Math.cos(0.36), -0.02).normalize();
     const full = new THREE.Quaternion().setFromUnitVectors(d, want), part = (t) => new THREE.Quaternion().slerp(full, t);
     R['shoulder01' + s] = part(0.22); R['upperarm01' + s] = part(0.78);
     const fd = wr.clone().sub(el).normalize();
     const total = R['shoulder01' + s].clone().premultiply(new THREE.Quaternion()); total.copy(part(1));
-    const fNow = fd.clone().applyQuaternion(total), fWant = new V3(g * 0.1, -1, 0.2).normalize();
+    const fNow = fd.clone().applyQuaternion(total), fWant = new V3(g * 0.2, -1, 0.12).normalize();
     const twist = rot(fWant, g * -0.55);
     const q = new THREE.Quaternion().setFromUnitVectors(fNow, fWant);
     R['lowerarm01' + s] = { world: twist.clone().multiply(q) };
@@ -163,12 +163,13 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
       for (let i = 0; i < cnt; i++) { const v = id[i], l = Math.hypot(N1[v * 3], N1[v * 3 + 1], N1[v * 3 + 2]) || 1; for (let k = 0; k < 3; k++) nn[i * 3 + k] = N1[v * 3 + k] / l; }
     }
     const hm = { geometry: hg };
-    const hmat = new THREE.MeshPhysicalMaterial({ map, emissiveMap: map, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0.45, color: new THREE.Color(0.55, 0.55, 0.55), normalMap: nm, roughness: 0.7, side: THREE.DoubleSide, transparent: true });
+    const hmat = new THREE.MeshPhysicalMaterial({ map, emissiveMap: map, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0.45, color: new THREE.Color(1, 1, 1), normalMap: nm, roughness: 0.7, side: THREE.DoubleSide, transparent: true });
     hmat.normalScale.set(0.6, 0.6);
     hmat.onBeforeCompile = (s) => {
       s.vertexShader = 'attribute float hy; varying float vHy;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vHy=hy;');
-      s.fragmentShader = 'varying float vHy;\n' + s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n if(vHy<-.71) discard; diffuseColor.a*=smoothstep(-.71,-.63,vHy); float dk=1.-smoothstep(.02,.2,dot(diffuseColor.rgb,vec3(.33)));')
-        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor=mix(roughnessFactor,.78,dk);');
+      s.fragmentShader = 'varying float vHy;\n' + s.fragmentShader.replace('#include <map_fragment>', '#include <map_fragment>\n if(vHy<-.71) discard; diffuseColor.rgb*=mix(.55,1.,1.-smoothstep(-.66,-.46,vHy)); diffuseColor.a*=smoothstep(-.71,-.63,vHy); float dk=1.-smoothstep(.02,.2,dot(diffuseColor.rgb,vec3(.33)));')
+        .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n roughnessFactor=mix(roughnessFactor,.78,dk);')
+        .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance*=smoothstep(-.66,-.46,vHy);');
     };
     const skinPhoto = new THREE.MeshPhysicalMaterial({ map: skin, roughness: 0.58, sheen: 0.25, sheenRoughness: 0.5, sheenColor: new THREE.Color('#ff9c7a') });
     me = { hm, P0, hmat, skinPhoto };
@@ -361,7 +362,7 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
   }
   function build(w, muscle = O.muscle) {
     meshes.splice(0).forEach((m) => { man.remove(m); m.geometry.dispose(); });
-    result = fitBody(B, w, muscle);
+    result = opt.me?.shape ? shapeBody(B, opt.me.shape, w.height) : fitBody(B, w, muscle);
     const P = pose(B, result.pos), N = smooth(P, B.q.body);
     cur = { P, N };
     const addM = (g, m, sh = true) => { const o = new THREE.Mesh(g, m); o.castShadow = o.receiveShadow = sh; o.frustumCulled = false; man.add(o); meshes.push(o); return o; };

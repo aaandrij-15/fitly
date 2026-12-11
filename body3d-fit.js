@@ -160,3 +160,16 @@ export function fitBody(B, want, muscle = 0.6) {
   for (let i = 0; i < P.length; i += 3) { R[i] = P[i] * k / 100; R[i + 1] = (P[i + 1] - lo) * k / 100; R[i + 2] = P[i + 2] * k / 100; }
   return { pos: R, got, guess, levers: { ...L, weight: we, muscle } };
 }
+
+// Фігура з картинки: готові «важелі» форми, лише масштаб під зріст
+export function shapeBody(B, shape, height) {
+  const P = Float32Array.from(B.pos), m = M6(shape.muscle ?? 0.6, shape.weight ?? 0.5);
+  for (const k in m) add(P, B.t[k], m[k]);
+  for (const k in shape) { if (k === 'muscle' || k === 'weight') continue; const v = shape[k]; if (v && B.t[k + (v < 0 ? '-' : '+')]) add(P, B.t[k + (v < 0 ? '-' : '+')], Math.abs(v)); }
+  const l = landmarks(B, P), k = height / (l.hi - l.lo), M = measure(B, P, { k }), got = {};
+  for (const n of ['height', 'inseam', 'chest', 'waist', 'hips', 'neck', 'biceps', 'thigh', 'calf', 'shoulders', 'sleeve', 'foot']) got[n] = Math.round(M.G(n) * 10) / 10;
+  got.weight = Math.round(volume(B, P) * (k / 10) ** 3 * 10) / 10;
+  const R = new Float32Array(P.length);
+  for (let i = 0; i < P.length; i += 3) { R[i] = P[i] * k / 100; R[i + 1] = (P[i + 1] - l.lo) * k / 100; R[i + 2] = P[i + 2] * k / 100; }
+  return { pos: R, got, guess: [], levers: shape, shaped: true };
+}
