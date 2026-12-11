@@ -154,8 +154,16 @@ const sst = THREE.MathUtils.smoothstep, mix = (p, q, t) => p + (q - p) * t;
     hg.setAttribute('normal', new THREE.BufferAttribute(Float32Array.from(new Int8Array(by(m.nor).buffer), (x) => x / 127), 3));
     hg.setAttribute('uv', new THREE.BufferAttribute(Float32Array.from(new Uint16Array(by(m.uv).buffer), (x) => x / 65535), 2));
     hg.setIndex(new THREE.BufferAttribute(new Uint16Array(by(m.idx).buffer), 1));
+    { // м'якші нормалі обличчя: світло не підкреслює дрібні нерівності моделі
+      const nn = hg.attributes.normal.array, ix = hg.index.array, cnt = nn.length / 3, key = new Map(), id = new Int32Array(cnt);
+      for (let i = 0; i < cnt; i++) { const k = `${Math.round(P0[i * 3] * 2000)},${Math.round(P0[i * 3 + 1] * 2000)},${Math.round(P0[i * 3 + 2] * 2000)}`; if (!key.has(k)) key.set(k, key.size); id[i] = key.get(k); }
+      const nb = Array.from({ length: key.size }, () => new Set()); for (let t = 0; t < ix.length; t += 3) for (let a = 0; a < 3; a++) for (let b = 0; b < 3; b++) if (a !== b) nb[id[ix[t + a]]].add(id[ix[t + b]]);
+      let N1 = new Float32Array(key.size * 3); for (let i = 0; i < cnt; i++) for (let k = 0; k < 3; k++) N1[id[i] * 3 + k] += nn[i * 3 + k];
+      for (let it = 0; it < (m.smooth ?? 3); it++) { const N2 = new Float32Array(N1.length); for (let v = 0; v < nb.length; v++) { for (let k = 0; k < 3; k++) N2[v * 3 + k] = N1[v * 3 + k] * 2; for (const w of nb[v]) for (let k = 0; k < 3; k++) N2[v * 3 + k] += N1[w * 3 + k]; } N1 = N2; }
+      for (let i = 0; i < cnt; i++) { const v = id[i], l = Math.hypot(N1[v * 3], N1[v * 3 + 1], N1[v * 3 + 2]) || 1; for (let k = 0; k < 3; k++) nn[i * 3 + k] = N1[v * 3 + k] / l; }
+    }
     const hm = { geometry: hg };
-    const hmat = new THREE.MeshPhysicalMaterial({ map, normalMap: nm, roughness: 0.62, side: THREE.DoubleSide, transparent: true });
+    const hmat = new THREE.MeshPhysicalMaterial({ map, emissiveMap: map, emissive: new THREE.Color(1, 1, 1), emissiveIntensity: 0.45, color: new THREE.Color(0.55, 0.55, 0.55), normalMap: nm, roughness: 0.7, side: THREE.DoubleSide, transparent: true });
     hmat.normalScale.set(0.6, 0.6);
     hmat.onBeforeCompile = (s) => {
       s.vertexShader = 'attribute float hy; varying float vHy;\n' + s.vertexShader.replace('#include <begin_vertex>', '#include <begin_vertex>\n vHy=hy;');
