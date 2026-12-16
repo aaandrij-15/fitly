@@ -45,20 +45,39 @@ function sheet(html, onClose) {
   };
   bg.addEventListener('click', (e) => { if (e.target === bg) close(); });
   sh.querySelector('.x').onclick = close;
-  // Закриття свайпом вниз (коли вікно прокручене до самого верху)
-  let y0 = null, dy = 0;
-  sh.addEventListener('touchstart', (e) => { y0 = sh.scrollTop <= 0 && !e.target.closest('textarea,input') ? e.touches[0].clientY : null; dy = 0; }, { passive: true });
-  sh.addEventListener('touchmove', (e) => {
-    if (y0 === null) return;
-    dy = e.touches[0].clientY - y0;
-    if (dy > 0) { sh.style.transform = `translateY(${dy}px)`; e.preventDefault(); }
+  // Дотики: рухається лише саме вікно, сторінка під ним стоїть.
+  // Що гортається в цьому напрямку — гортається; вгорі вікна тягнеш униз — вікно їде за пальцем і закривається; решту зупиняємо.
+  const canScroll = (t, vert, d) => {
+    for (let n = t; n && n !== bg; n = n.parentElement) {
+      const cs = getComputedStyle(n), over = vert ? cs.overflowY : cs.overflowX;
+      if (!/auto|scroll/.test(over)) continue;
+      const pos = vert ? n.scrollTop : n.scrollLeft, max = vert ? n.scrollHeight - n.clientHeight : n.scrollWidth - n.clientWidth;
+      if (max > 1 && (d > 0 ? pos > 0 : pos < max - 1)) return true;
+    }
+    return false;
+  };
+  let g = null;
+  bg.addEventListener('touchstart', (e) => { const t = e.touches[0]; g = e.touches.length === 1 ? { x: t.clientX, y: t.clientY, dy: 0, mode: '' } : null; }, { passive: true });
+  bg.addEventListener('touchmove', (e) => {
+    if (!g || e.touches.length > 1 || e.target.type === 'range') return;
+    const dx = e.touches[0].clientX - g.x, dy = e.touches[0].clientY - g.y;
+    if (!g.mode && Math.hypot(dx, dy) > 3) {
+      const vert = Math.abs(dy) >= Math.abs(dx);
+      g.mode = canScroll(e.target, vert, vert ? dy : dx) ? 'scroll' : vert && dy > 0 && sh.contains(e.target) && !e.target.closest('textarea,input,select') ? 'drag' : 'stop';
+    }
+    if (g.mode === 'scroll') return;
+    if (e.cancelable) e.preventDefault();
+    if (g.mode === 'drag') { g.dy = Math.max(0, dy); sh.style.transform = `translateY(${g.dy}px)`; }
   }, { passive: false });
-  sh.addEventListener('touchend', () => {
-    if (y0 === null) return;
-    if (dy > 90) close();
+  const drop = (e) => {
+    if (!g || g.mode !== 'drag') { g = null; return; }
+    const far = e.type === 'touchend' && g.dy > 90; g = null;
+    if (far) close();
     else { sh.style.transition = 'transform .2s'; sh.style.transform = ''; setTimeout(() => (sh.style.transition = ''), 200); }
-    y0 = null;
-  });
+  };
+  bg.addEventListener('touchend', drop); bg.addEventListener('touchcancel', drop);
+  // Те саме для коліщатка й тачпада на ноутбуці
+  bg.addEventListener('wheel', (e) => { if (e.ctrlKey) return; const v = Math.abs(e.deltaY) >= Math.abs(e.deltaX); if (!canScroll(e.target, v, v ? -e.deltaY : -e.deltaX)) e.preventDefault(); }, { passive: false });
   document.body.appendChild(bg);
   return { el: sh, close };
 }
