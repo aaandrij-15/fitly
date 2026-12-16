@@ -135,7 +135,7 @@ const RESUME = {
   chat: async () => { await goTab('chat'); await retryChat(); },
   outfits: async (d) => {
     if (d.forDate !== dayDate(d.off)) return;
-    Object.assign(state, { dayOff: d.off, dayOffManual: true, dayType: d.dayType, showSugg: true });
+    Object.assign(state, { dayOff: d.off, dayOffManual: true, dayType: dayNow(d.dayType), showSugg: true });
     generateOutfits(d);
     await goTab('today');
   },
@@ -187,13 +187,49 @@ const DEFAULT_PROFILE = {
   name: '', height: '', weight: '', city: 'Львів', heat: '', styles: [], notes: '',
   measurements: '', styleProfile: '', walkMin: 15, theme: 'auto',
 };
-// Приводи (куди йду) — згруповані; старі назви не міняємо, бо під ними збережені outfits
+// Приводи (куди йду): [назва — під нею зберігаються outfits, підпис на плитці, малюнок]. Третя група схована під «Ще».
 const DAY_GROUPS = [
-  ['Щодня', ['Університет / робота', 'Прогулянка містом', 'Кафе / зустріч з друзями', 'Шопінг', 'Вдома / відпочинок']],
-  ['Вечір і події', ['Побачення / вечірка', 'Клуб / нічна вечірка', 'Театр / концерт / кіно', 'День народження', 'В гостях / сімейне свято', 'Весілля', 'Свято / ділова зустріч', 'Співбесіда', 'Фотосесія']],
-  ['Спорт і поїздки', ['Зал / прогулянка', 'Пробіжка / спорт надворі', 'Похід / природа', 'Подорож / дорога', 'Пляж / басейн']],
+  ['Щодня', [
+    ['Університет / робота', 'Універ / робота', '<path d="M2 9l10-5 10 5-10 5zM6 11.5V17c3 2.4 9 2.4 12 0v-5.5M22 9v6"/>'],
+    ['Прогулянка містом', '', '<circle cx="13" cy="4.5" r="1.8"/><path d="M8 21l3-6 3 2 1 4M11 15l1-6-4 2-1 3M12 9l3 3 3 1"/>'],
+    ['Кафе / зустріч з друзями', 'Кафе з друзями', '<path d="M4 9h13v6a5 5 0 0 1-5 5H9a5 5 0 0 1-5-5zM17 10h2a2.5 2.5 0 0 1 0 5h-2M8 3v3M12 3v3"/>'],
+    ['Шопінг', '', '<path d="M6 7h12l-1 13H7zM9 7a3 3 0 0 1 6 0"/>'],
+    ['Вдома / відпочинок', '', '<path d="M3 11l9-7 9 7v9H3z"/>'],
+    ['Зал', '', '<path d="M3 9v6M6 6.5v11M18 6.5v11M21 9v6M6 12h12"/>'],
+  ]],
+  ['Вечір і події', [
+    ['Побачення', '', '<path d="M12 20.5s-7.5-4.6-9.3-9.2C1.4 7.9 3.7 4.5 7.2 4.5c2 0 3.6 1.1 4.8 2.8 1.2-1.7 2.8-2.8 4.8-2.8 3.5 0 5.8 3.4 4.5 6.8-1.8 4.6-9.3 9.2-9.3 9.2z"/>'],
+    ['Нічна вечірка', '', '<path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5z"/>'],
+    ['Театр / концерт / кіно', '', '<path d="M3 7h18v3.5a1.5 1.5 0 0 0 0 3V17H3v-3.5a1.5 1.5 0 0 0 0-3zM14 7v2M14 11v2M14 15v2"/>'],
+    ['День народження', '', '<path d="M4 20v-8h16v8zM4 16c2 1.5 4 1.5 5.3 0 1.7 1.5 3.7 1.5 5.4 0 1.3 1.5 3.3 1.5 5.3 0M8 12V8M12 12V8M16 12V8M8 5v.5M12 5v.5M16 5v.5"/>'],
+    ['В гостях / сімейне свято', '', '<circle cx="9" cy="8" r="3"/><path d="M3 20c0-4 2.5-6 6-6s6 2 6 6M16 5.5a3 3 0 0 1 0 5M18 14.5c2 .8 3 2.7 3 5.5"/>'],
+    ['Весілля', '', '<circle cx="9" cy="14" r="5.5"/><circle cx="15" cy="14" r="5.5"/><path d="M7.5 5l1.5 2 1.5-2-1.5-2z"/>'],
+  ]],
+  ['Ще', [
+    ['Свято / ділова зустріч', 'Ділова зустріч', '<path d="M3 8h18v11H3zM9 8V5h6v3M3 13h18"/>'],
+    ['Співбесіда', '', '<path d="M4 5h16v11H9l-5 4zM8 9h8M8 12h5"/>'],
+    ['Фотосесія', '', '<path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>'],
+    ['Пробіжка / спорт надворі', '', '<circle cx="15" cy="4.5" r="1.8"/><path d="M5 20l4-3 1-4M10 13l2-5-4 1-2 3M12 8l3 4h4M10 13l4 3-1 5"/>'],
+    ['Похід / природа', '', '<path d="M2 19l7-12 4 7 2-3 7 8z"/>'],
+    ['Подорож / дорога', '', '<path d="M7 8h10v12H7zM10 8V4h4v4M10 12v4M14 12v4"/>'],
+    ['Пляж / басейн', '', '<circle cx="12" cy="8" r="3.5"/><path d="M12 2v.5M5.5 5l.5.4M18.5 5l-.5.4M2 16c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0M2 20c2-1.5 4-1.5 6 0s4 1.5 6 0 4-1.5 6 0"/>'],
+  ]],
 ];
-const DAY_TYPES = DAY_GROUPS.flatMap(([, list]) => list);
+const DAY_TYPES = DAY_GROUPS.flatMap(([, list]) => list.map(([n]) => n));
+const dayInfo = (n) => DAY_GROUPS.flatMap(([, list]) => list).find(([x]) => x === n);
+const dayLabel = (n) => dayInfo(n)?.[1] || n;
+const dayIcon = (n) => `<svg class="i" viewBox="0 0 24 24">${dayInfo(n)?.[2] || ''}</svg>`;
+// Раніше «Зал» був разом із прогулянкою, а «Побачення» — з вечіркою
+const DAY_OLD = { 'Зал / прогулянка': 'Зал', 'Побачення / вечірка': 'Побачення', 'Клуб / нічна вечірка': 'Нічна вечірка' };
+const dayNow = (n) => DAY_OLD[n] || (DAY_TYPES.includes(n) ? n : DAY_TYPES[0]);
+// Уточнення для Макса, щоб приводи не змішувались
+const DAY_HINT = {
+  'Зал': 'тренування в спортзалі: лише спортивний одяг і кросівки, зручно рухатись; без ременя, годинника на шкірі й речей «Не для залу»',
+  'Прогулянка містом': 'не спорт: зручно йти, але виглядати зі смаком',
+  'Побачення': 'удвох, хочу справити враження; охайно й стильно, без спортивного',
+  'Нічна вечірка': 'клуб уночі: усередині жарко, верхнє здам у гардероб; сміливіше, ніж на побачення',
+  'Весілля': 'я гість: нарядно, не в білому, не яскравіше за нареченого',
+};
 
 const state = { dayOff: 0, tab: 'today', profile: null, items: [], filter: 'Усе', dayType: DAY_TYPES[0], outfitIdx: 0, weather: null, place: null };
 
@@ -271,7 +307,7 @@ async function viewToday() {
     </section>
     <div class="tip daytip" id="dayTip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> <span class="sub">дивиться на погоду…</span></div></div>
     <div class="todayrow"><div class="seg" id="dayOff"><button data-off="0" class="${off === 0 ? 'on' : ''}">Сьогодні</button><button data-off="1" class="${off === 1 ? 'on' : ''}">Завтра</button></div>
-      <label class="daysel"><select id="days" aria-label="Куди йдеш">${DAY_GROUPS.map(([g, list]) => `<optgroup label="${esc(g)}">${list.map((d) => `<option value="${esc(d)}" ${d === state.dayType ? 'selected' : ''}>${esc(d.replace('Університет', 'Універ').replace(' зустріч', ''))}</option>`).join('')}</optgroup>`).join('')}</select></label></div>
+      <button class="daysel" id="days" aria-label="Куди йдеш? Зараз: ${esc(dayLabel(state.dayType))}">${dayIcon(state.dayType)}<span>${esc(dayLabel(state.dayType))}</span></button></div>
     <div id="rate"></div>
     <div id="chal"></div>
     <div id="outfits"></div>
@@ -296,7 +332,7 @@ async function viewToday() {
     state.dayOff = +b.dataset.off; state.outfitIdx = 0; state.showSugg = false; state.dayOffManual = true;
     viewToday();
   };
-  $('#days').onchange = (e) => { state.dayType = e.target.value; state.outfitIdx = 0; viewToday(); };
+  $('#days').onclick = daySheet;
   $('#goBuy').onclick = () => nextBuySheet();
   $('#goTry').onclick = () => fittingSheet();
   avaTile();
@@ -317,6 +353,22 @@ async function viewToday() {
   renderHero();
   renderOutfits();
   renderDayTip(off);
+}
+
+// Вікно «Куди йдеш?»: плитки з приводами
+function daySheet() {
+  const tiles = (list) => `<div class="dgrid">${list.map(([n]) => `<button class="dtile${n === state.dayType ? ' on' : ''}" data-d="${esc(n)}"${n === state.dayType ? ' aria-pressed="true"' : ''}>${dayIcon(n)}<span>${esc(dayLabel(n))}</span></button>`).join('')}</div>`;
+  const more = DAY_GROUPS[2][1], open = more.some(([n]) => n === state.dayType);
+  const s = sheet(`<div class="h" style="margin-top:0">Куди йдеш?</div>
+    ${DAY_GROUPS.slice(0, 2).map(([g, list]) => `<div class="sub">${esc(g)}</div>${tiles(list)}`).join('')}
+    ${open ? '' : '<button class="btn full" id="dMore">Ще: співбесіда, подорож, пляж…</button>'}<div id="dRest"${open ? '' : ' hidden'}><div class="sub">Ще</div>${tiles(more)}</div>`);
+  if (!open) $('#dMore', s.el).onclick = (e) => { e.target.remove(); $('#dRest', s.el).hidden = false; $('#dRest', s.el).scrollIntoView({ behavior: 'smooth', block: 'end' }); };
+  s.el.querySelectorAll('[data-d]').forEach((b) => (b.onclick = () => {
+    const same = b.dataset.d === state.dayType;
+    s.close();
+    if (same) return;
+    state.dayType = b.dataset.d; state.outfitIdx = 0; viewToday();
+  }));
 }
 
 // Порада Макса на день — одне-два речення під погодою (раз на день для кожного типу дня, без синхронізації)
@@ -521,7 +573,7 @@ async function generateOutfits({ off, dayType, forDate, note }) {
         challenge: chal && chal.until >= today() ? chal.text : '',
         profile: state.profile, items: state.items,
         weather: state.weather ? (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place)) : 'невідома',
-        dayType: (off ? 'ЗАВТРА — ' : '') + dayType, walkMin: state.profile.walkMin, recent,
+        dayType: (off ? 'ЗАВТРА — ' : '') + dayType + (DAY_HINT[dayType] ? ` (${DAY_HINT[dayType]})` : ''), walkMin: state.profile.walkMin, recent,
       });
     });
     data.note = note;
