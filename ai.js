@@ -794,6 +794,39 @@ ${same ? `Outfit: ${names(after)}.` : `Було: ${names(before)}.
   return r;
 }
 
+// ---------- Outfit, який він склав сам: вигляд, погода, привід ----------
+
+const OWN_SCHEMA = {
+  type: 'object',
+  additionalProperties: false,
+  required: ['verdict', 'score', 'look', 'weather_mark', 'weather', 'place_mark', 'place', 'fix', 'fix_ids'],
+  properties: {
+    verdict: { type: 'string', enum: ['Чудово', 'Добре', 'Треба підправити', 'Не варто'] },
+    score: { type: 'integer', description: 'Загальна оцінка outfit, 1-10' },
+    look: { type: 'string', description: '2-3 короткі речення: як це виглядатиме на ньому (силует, пропорції), чи гарно, що пасує, а що ні за кольором, фасоном і стилем' },
+    weather_mark: { type: 'string', enum: ['Саме те', 'Буде холодно', 'Буде жарко', 'Не для опадів', 'Погода невідома'] },
+    weather: { type: 'string', description: 'Одне речення про цю погоду й шлях пішки. Якщо чогось бракує (верхній одяг, взуття) — скажи' },
+    place_mark: { type: 'string', enum: ['Пасує', 'Можна', 'Не пасує'] },
+    place: { type: 'string', description: 'Одне коротке речення: чи годиться туди, куди він іде' },
+    fix: { type: 'string', description: 'Якщо можна краще — одне речення, що додати, прибрати чи замінити (назвою речі з гардероба). Порожньо, якщо все добре' },
+    fix_ids: { type: 'array', items: { type: 'string' }, description: 'Повний покращений outfit (усі id), якщо радиш зміну; порожній масив, якщо змін не треба' },
+  },
+};
+
+export async function checkOwnOutfit({ profile, items, ids, weather, dayType, walkMin, note = '', signal }) {
+  const names = ids.map((id) => { const it = items.find((x) => x.id === id); return it ? `${it.name} (id ${it.id})` : ''; }).filter(Boolean).join(', ');
+  const r = await ask({ signal, effort: 'low', maxTokens: 5000,
+    system: stylistSystem(profile, wardrobeText(items)),
+    content: `Я САМ склав outfit і хочу твою чесну думку, перш ніж вийти.
+Мій outfit: ${names}. Вдягну саме це — якщо чогось не вистачає (низу, взуття, верхнього одягу), зваж на це.
+Погода: ${String(weather || 'невідома').replace(/\.+$/, '')}. Пішки на вулиці: ~${walkMin || 15} хв. Куди йду: ${dayType || 'звичайний день'}.${note ? ` Мій план на день: «${note}».` : ''}
+Скажи: як це виглядатиме на мені, чи гарно, чи по погоді й чи пасує туди, куди йду. Це мій вибір: добре — похвали конкретно, погано — скажи прямо, без дифірамбів. Нічого не міняй заради зміни: fix — лише коли справді стане краще, речами з мого гардероба (не в пранні), зберігаючи мою ідею. В інтернеті не шукай.`,
+    schema: OWN_SCHEMA,
+  });
+  r.fix_ids = dropBelt(r.fix_ids || [], items);
+  return r;
+}
+
 // ---------- «Я в магазині»: швидке рішення без пошуку в інтернеті, 1-3 речі (кілька — порівняння) ----------
 
 const QUICK_SCHEMA = {

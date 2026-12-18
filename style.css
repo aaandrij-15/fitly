@@ -337,3 +337,7 @@ html{overflow-x:hidden}body{max-width:100vw;overflow-x:clip}.composer,.tabbar{bo
 .w3i img{width:40px;height:40px;object-fit:contain;background:#fff;border-radius:8px;flex:none}
 .w3i span{flex:1;min-width:0}
 .w3i button{width:30px;height:30px;border-radius:50%;background:var(--chip);color:var(--muted);flex:none}
+
+.verdict.sm{font-size:13px;display:inline}
+#owPrev .collage{height:190px;width:158px}
+.boprev.free{position:static}

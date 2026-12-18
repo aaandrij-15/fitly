@@ -447,7 +447,7 @@ function renderChosen(box, chosen, off, forDate) {
       <div class="outfit">${items.map((it) => `<button data-open="${it.id}" style="text-align:left"><img src="${it.img || NOPHOTO}" alt=""><div class="sub" style="font-size:11px;margin-top:3px">${esc(it.name)}</div></button>`).join('')}</div>
       <div id="lookBox"></div>
       <div class="btns"><button class="btn" id="editChosen">Змінити outfit</button><button class="btn" id="askChosen">Спитати Макса</button></div>
-      <button class="btn sm full" style="margin-top:8px;border:0" id="moreSugg">Інші outfits від Макса →</button>${saveMineBtn()}</div>`;
+      <button class="btn sm full" style="margin-top:8px;border:0" id="moreSugg">Інші outfits від Макса →</button>${saveMineBtn()}${ownBtn()}</div>`;
   bindSaveMine(chosen.title, chosen.ids);
   box.querySelectorAll('[data-open]').forEach((b) => (b.onclick = () => itemSheet(itemById(b.dataset.open))));
   $('#editChosen').onclick = () => editChosen(chosen, off);
@@ -534,6 +534,119 @@ function tweakOutfit({ ids: start, title, off, dayType, note = '', actions }) {
     await actions[+b.dataset.act].fn([...ids]);
   }));
 }
+
+// Складаю outfit сам → Макс одразу каже, чи гарно, чи по погоді й чи пасує туди, куди йду
+const ownBtn = (label = 'Скласти свій outfit') => `<button class="btn full" style="margin-top:8px" id="ownGo">${label}</button>`;
+let ownRun = null; // { key, stop } — Макс дивиться; вікно можна закрити, відповідь збережеться
+async function ownSheet() {
+  const off = state.dayOff, dayType = state.dayType, forDate = dayDate(off);
+  const key = `hero_own_${forDate}_${dayType}`; // чернетка лише на цьому пристрої
+  const pool = state.items.filter((x) => x.category !== 'Доглядова косметика' && !x.inWash);
+  if (!pool.length) return toast(state.items.length ? 'Усі речі зараз у пранні' : 'Спершу додай речі в гардероб');
+  const saved = (await kv.get(key)) || {};
+  let ids = (saved.ids || []).filter((x) => pool.some((p) => p.id === x)), res = saved.res || null, resFor = saved.resFor || '', err = null, cat = 'Усе';
+  const keep = () => kv.set(key, { ids, res, resFor });
+  const cats = ['Усе', ...ai.CATEGORIES.filter((c) => pool.some((x) => x.category === c))];
+  const day = state.weather && (off && !lateNight() ? state.weather.tomorrow : state.weather.today);
+  const s = sheet(`<div class="h" style="margin-top:0">Скласти свій outfit</div>
+    <div class="sub">${off ? 'Завтра' : 'Сьогодні'} · ${esc(dayLabel(dayType))}${day ? ` · ${day.min}°…${day.max}°, ${esc(String(day.text).toLowerCase())}` : ''}</div>
+    <div id="owPrev" class="boprev"></div><div id="owRes"></div>
+    <div class="chips" id="owCats">${cats.map((c) => `<button class="chip ${c === cat ? 'on' : ''}" data-c="${esc(c)}">${esc(c)}</button>`).join('')}</div>
+    <div class="grid" id="owGrid"></div>
+    <div class="bosave"><div class="btns" style="margin:0"><button class="btn" id="owWear">${off ? 'Обираю на завтра' : 'Вдягаю'}</button><button class="btn pri" id="owAsk"></button></div></div>`, () => { if (state.tab === 'today') renderOutfits(); });
+  const alive = () => document.body.contains(s.el);
+  const busy = () => ownRun?.key === key;
+  const prev = () => {
+    $('#owPrev', s.el).innerHTML = ids.length ? collage(ids) : '<div class="sub" style="padding:18px;text-align:center">Вибери речі нижче — вони з\'являться тут</div>';
+    $('#owAsk', s.el).textContent = busy() ? 'Зупинити' : 'Спитати Макса';
+  };
+  const grid = () => { $('#owGrid', s.el).innerHTML = pool.filter((x) => cat === 'Усе' || x.category === cat).map((x) => `<button class="g ${ids.includes(x.id) ? 'picked' : ''}" data-pick="${x.id}" aria-pressed="${ids.includes(x.id)}"><img src="${x.img || NOPHOTO}" alt="" loading="lazy"><div class="cap">${esc(x.name)}</div></button>`).join(''); };
+  const same = () => [...ids].sort().join();
+  const save = async () => {
+    const list = await myOutfits();
+    if (list.some((m) => [...m.ids].sort().join() === same())) return toast('Такий уже є в «Моїх outfits»');
+    await kv.set('myOutfits', [{ id: uid(), date: today(), title: `Мій outfit · ${dayLabel(dayType)}`, ids: [...ids] }, ...list]);
+    toast('Збережено: Гардероб → Мої outfits');
+  };
+  const showRes = () => {
+    const box = $('#owRes', s.el);
+    $('#owPrev', s.el).classList.toggle('free', busy() || !!(err || (res && ids.length && resFor === same()))); // читаєш відповідь — картинка не закриває текст
+    const tools = ids.length ? '<div class="btns"><button class="btn sm" id="ow3d">На мені у 3D</button><button class="btn sm" id="owSave">♡ Зберегти</button></div>' : '';
+    if (busy()) box.innerHTML = `<div class="card" style="margin-top:10px">${loading('Макс дивиться на твій outfit…')}</div>${tools}`;
+    else if (err) box.innerHTML = `<div class="card" style="margin-top:10px">${errBox(err)}</div>${tools}`;
+    else if (!res || !ids.length) box.innerHTML = tools;
+    else {
+      const stale = resFor !== same(), fixOk = (res.fix_ids || []).map(itemById).filter((x) => x && !x.inWash);
+      const cls = { 'Чудово': 'ok', 'Добре': 'ok', 'Треба підправити': 'wr', 'Не варто': 'bd' }[res.verdict] || '';
+      const line = (name, mark, text, good) => `<div style="margin-top:10px"><b>${name}:</b> <span class="verdict sm ${good}">${esc(mark)}</span><div class="sub" style="margin-top:2px;color:var(--ink)">${esc(text)}</div></div>`;
+      box.innerHTML = `<div class="card" style="margin-top:10px${stale ? ';opacity:.55' : ''}">
+        <div class="row" style="gap:10px;align-items:center"><div class="ava" style="width:36px;height:36px;flex:none"><img src="${maxFace()}" alt="Макс"></div>
+        <div><div class="verdict ${cls}">${esc(res.verdict)}</div><div class="sub">${esc(res.score)}/10</div></div></div>
+        <div style="margin-top:10px"><b>Вигляд</b><div class="sub" style="margin-top:2px;color:var(--ink)">${esc(res.look)}</div></div>
+        ${line('Погода', res.weather_mark, res.weather, res.weather_mark === 'Саме те' ? 'ok' : res.weather_mark === 'Погода невідома' ? '' : 'wr')}
+        ${line(esc(dayLabel(dayType)), res.place_mark, res.place, { 'Пасує': 'ok', 'Можна': '', 'Не пасує': 'bd' }[res.place_mark] || '')}
+        ${res.fix ? `<div style="margin-top:10px"><b>Порада:</b> ${esc(res.fix)}</div>` : ''}
+        ${!stale && res.fix && fixOk.length && fixOk.map((x) => x.id).sort().join() !== resFor ? `<div class="outfit">${fixOk.map((it) => `<img src="${it.img || NOPHOTO}" alt="${esc(it.name)}" title="${esc(it.name)}">`).join('')}</div><button class="btn sm full" style="margin-top:6px" id="owFix">Зробити, як радить Макс</button>` : ''}
+        ${stale ? '<div class="sub" style="margin-top:8px">Ти вже змінив outfit — спитай Макса ще раз</div>' : ''}</div>${tools}`;
+      if ($('#owFix', box)) $('#owFix', box).onclick = () => { ids = fixOk.map((x) => x.id); keep(); prev(); grid(); showRes(); };
+    }
+    if ($('#owSave', box)) $('#owSave', box).onclick = save;
+    if ($('#ow3d', box)) $('#ow3d', box).onclick = () => fittingSheet('3d', [...ids]);
+  };
+  const draw = () => { prev(); grid(); showRes(); };
+  draw();
+  $('#owGrid', s.el).onclick = (e) => {
+    const b = e.target.closest('[data-pick]');
+    if (!b) return;
+    const it = itemById(b.dataset.pick);
+    if (ids.includes(it.id)) ids = ids.filter((x) => x !== it.id);
+    else {
+      const z = zoneOf(it); // двоє штанів чи дві пари взуття одразу не вдягнеш — нова річ замінює стару
+      if (z === 'bottom' || z === 'shoes') ids = ids.filter((x) => zoneOf(itemById(x)) !== z);
+      ids = [...ids, it.id];
+    }
+    err = null; keep(); prev(); showRes();
+    s.el.querySelectorAll('#owGrid [data-pick]').forEach((x) => { const on = ids.includes(x.dataset.pick); x.classList.toggle('picked', on); x.setAttribute('aria-pressed', on); });
+  };
+  $('#owCats', s.el).onclick = (e) => {
+    const b = e.target.closest('[data-c]');
+    if (!b) return;
+    cat = b.dataset.c;
+    s.el.querySelectorAll('#owCats .chip').forEach((x) => x.classList.toggle('on', x === b));
+    grid();
+  };
+  const ask = async () => {
+    const want = same(), list = [...ids], stop = new AbortController();
+    ownRun = { key, stop }; err = null; prev(); showRes();
+    s.el.scrollTo({ top: 0, behavior: 'smooth' });
+    try {
+      if (!state.weather) try { state.place = await geocode(state.profile.city || 'Львів'); state.weather = await getWeather(state.place); } catch { /* без погоди */ }
+      const w = state.weather && (off && !lateNight() ? weatherTomorrow(state.weather, state.place) : weatherSummary(state.weather, state.place));
+      const r = await ai.checkOwnOutfit({ profile: state.profile, items: state.items, ids: list, weather: w, walkMin: state.profile.walkMin, note: ((await kv.get(`hero_note_${forDate}`)) || '').trim(),
+        dayType: (off ? 'ЗАВТРА — ' : '') + dayType + (DAY_HINT[dayType] ? ` (${DAY_HINT[dayType]})` : ''), signal: stop.signal });
+      res = r; resFor = want;
+      await kv.set(key, { ids: alive() ? ids : ((await kv.get(key))?.ids || list), res, resFor });
+      if (!alive()) toast('Макс оцінив твій outfit — відкрий «Скласти свій outfit»');
+    } catch (e) { if (e.message !== 'Зупинено') err = e; }
+    ownRun = null;
+    if (alive()) { prev(); showRes(); }
+  };
+  $('#owAsk', s.el).onclick = () => {
+    if (busy()) return ownRun.stop.abort();
+    if (!ids.length) return toast('Вибери хоча б одну річ');
+    if (ownRun) return toast('Макс ще дивиться на інший outfit — зачекай трохи');
+    ask();
+  };
+  $('#owWear', s.el).onclick = async () => {
+    if (!ids.length) return toast('Вибери хоча б одну річ');
+    if (busy()) ownRun.stop.abort();
+    await wearOutfit([...ids], 'Мій outfit', off, dayType);
+    toast(off ? 'Outfit на завтра обрано — Макс його бачить' : 'Записав у щоденник. Гарного дня!');
+    state.showSugg = false;
+    s.close();
+  };
+}
+document.addEventListener('click', (e) => { if (e.target.closest('#ownGo')) ownSheet(); });
 
 // Записати outfit у щоденник. На завтра — лише план (носіння порахуємо, коли день настане); на сьогодні — одразу рахуємо
 async function wearOutfit(ids, title, off, dayType) {
@@ -640,7 +753,8 @@ async function renderOutfits(force = false) {
     box.innerHTML = `${chosen ? '<button class="btn sm full" style="margin-top:12px" id="backChosen2">← Мій обраний outfit</button>' : ''}<div class="card"><label class="f" style="margin-top:0" for="dayNote">Що плануєш ${off ? 'завтра' : 'сьогодні'}? (необов'язково)</label>
       <textarea id="dayNote" placeholder="Напр.: багато ходитиму, десь 2 години; вітряно; хочу світлі джинси">${esc(note)}</textarea>
       <button class="btn pri full" style="margin-top:10px" id="gen">Підібрати 3 outfits</button>
-      <div class="sub" style="margin-top:8px;text-align:center">Макс відштовхнеться від твого коментаря, погоди й типу дня</div></div>`;
+      <div class="sub" style="margin-top:8px;text-align:center">Макс відштовхнеться від твого коментаря, погоди й типу дня</div>
+      ${ownBtn()}</div>`;
     $('#dayNote').oninput = (e) => { note = e.target.value; kv.set(noteKey, note); };
     $('#backChosen2') && ($('#backChosen2').onclick = () => { state.showSugg = false; renderOutfits(); });
     $('#gen').onclick = () => { generateOutfits({ off, dayType: state.dayType, forDate, note: note.trim() }); renderOutfits(); };
@@ -674,7 +788,7 @@ async function renderOutfits(force = false) {
       ${worn && !sameAsWorn ? `<div class="sub" style="text-align:center;margin-top:6px">${off ? 'На завтра обрано' : 'Сьогодні в щоденнику'}: «${esc(worn.title || 'інший outfit')}»</div>` : ''}
       <button class="btn sm full" style="margin-top:8px" id="tweak">✎ Змінити річ і спитати Макса</button>
       <button class="btn sm full" style="margin-top:8px;border:0" id="regen">Змінити коментар / підібрати заново</button>${saveMineBtn()}
-    </div>
+    </div>${ownBtn('Не те? Складу outfit сам')}
     ${data.tip ? `<div class="tip"><div class="ava"><img src="${maxFace()}" alt="Макс"></div><div><b>Макс:</b> ${esc(data.tip)}</div></div>` : ''}`;
   bindSaveMine(o?.title, imgs.map((x) => x.id));
   const go = (d) => { state.outfitIdx = (i + d + outs.length) % outs.length; renderOutfits(); };
@@ -1757,7 +1871,7 @@ function itemColor(it) {
   colorCache.set(it.id, pr);
   return pr;
 }
-async function fittingSheet(tab = '3d') {
+async function fittingSheet(tab = '3d', only = null) { // only — показати саме ці речі, а не обраний outfit
   let v = null, alive = true;
   const s = sheet(`<div class="h" style="margin-top:0">Примірка</div>
     <div class="seg" id="fitSeg"><button data-t="3d">3D-аватар</button><button data-t="photo">На моєму фото</button></div><div id="fitBox"></div>`, () => { alive = false; v?.stop(); v = null; });
@@ -1789,7 +1903,7 @@ async function fittingSheet(tab = '3d') {
       v = view;
       // Одяг: обраний outfit дня, далі — що вдягне сам
       const chosen = await db.get('diary', dayDate(state.dayOff));
-      let on = (chosen?.ids || []).map(itemById).filter((x) => x && WEAR3.includes(x.category) && wear3(x));
+      let on = (only || chosen?.ids || []).map(itemById).filter((x) => x && WEAR3.includes(x.category) && wear3(x));
       const one = (list) => { const z = {}; for (const x of list) z[wear3(x).zone] = x; return Object.values(z); };
       on = one(on);
       const dressNow = async () => {
