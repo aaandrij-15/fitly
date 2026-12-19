@@ -744,7 +744,7 @@ async function renderOutfits(force = false) {
   }
   if (chosen && !state.showSugg && !force) return renderChosen(box, chosen, off, forDate);
   if (gen?.key === key) {
-    box.innerHTML = `<div class="card">${loading('Макс складає outfits…')}<div class="sub" style="text-align:center">Можна перейти в іншу вкладку чи згорнути програму — не зіб'ється</div>${gen.st.html}</div>`;
+    box.innerHTML = `<div class="card">${loading('Макс складає outfits…')}${gen.st.html}</div>`;
     gen.st.bind(box);
     return;
   }
@@ -2402,7 +2402,7 @@ async function styleGapSheet(style = '', auto = null) {
     if (!style) return toast('Спершу обери стиль');
     if (state.items.length < 3) return toast('Додай хоча б кілька речей у гардероб');
     const name = style, st = run = stopper(), budget = $('#sgaBud', s.el).value.trim();
-    res.innerHTML = `<div class="card">${loading(`Макс порівнює гардероб зі стилем «${name}»…`)}<div class="sub" style="text-align:center">До хвилини. Можна згорнути програму — не зіб'ється</div>${st.html}</div>`;
+    res.innerHTML = `<div class="card">${loading(`Макс порівнює гардероб зі стилем «${name}»…`)}<div class="sub" style="text-align:center">До хвилини</div>${st.html}</div>`;
     st.bind(res);
     res.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     try {
@@ -2623,7 +2623,7 @@ function drawEval() {
   const res = $('#res');
   if (!res) return;
   if (state.evalRun) {
-    res.innerHTML = `<div class="card">${loading('Макс оцінює й шукає дешевше…')}<div class="sub" style="text-align:center">До хвилини-двох. Можна згорнути програму — не зіб'ється</div>${state.evalRun.html}</div>`;
+    res.innerHTML = `<div class="card">${loading('Макс оцінює й шукає дешевше…')}<div class="sub" style="text-align:center">До хвилини-двох</div>${state.evalRun.html}</div>`;
     state.evalRun.bind(res);
   } else if (state.evalRes) showShopResult(...state.evalRes);
 }
